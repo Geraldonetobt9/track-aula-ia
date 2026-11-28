@@ -7,7 +7,7 @@
 -- Cole no SQL Editor de um projeto Supabase NOVO E VAZIO e execute uma vez.
 -- Se o banco ja tiver algo, rode supabase/reset.sql antes.
 --
--- 3 migration(s), gerado em 2026-10-14.
+-- 4 migration(s), gerado em 2026-11-28.
 -- ============================================================
 
 -- ==================== 20261002120000_base.sql ====================
@@ -8216,4 +8216,22 @@ REVOKE ALL ON FUNCTION public.ab_test_results(uuid, uuid) FROM PUBLIC, anon, aut
 GRANT EXECUTE ON FUNCTION public.ab_test_results(uuid, uuid) TO service_role;
 
 COMMIT;
+
+
+-- ==================== 20261128120000_workspace_campaign_prefixes.sql ====================
+
+-- Prefixo do nome das campanhas de cada área (ex.: edv- ou csx-).
+--
+-- A conta de anúncio é compartilhada. Esta coluna diz qual pedaço do gasto
+-- pertence a cada área. Ela nasce vazia e não mexe em nenhuma área que já
+-- existe: enquanto estiver vazia, o painel continua somando o gasto inteiro.
+--
+-- Rode este arquivo no SQL Editor do Supabase. Se ele ainda não tiver sido
+-- executado, o painel ignora o filtro e mostra tudo (Todas as áreas).
+
+ALTER TABLE public.workspaces
+  ADD COLUMN IF NOT EXISTS campaign_prefixes text;
+
+COMMENT ON COLUMN public.workspaces.campaign_prefixes IS
+  'Prefixos do nome das campanhas desta área, separados por vírgula (ex.: edv-). NULL = sem filtro, o gasto da conta inteira.';
 

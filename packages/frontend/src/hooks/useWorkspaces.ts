@@ -10,6 +10,8 @@ export interface Workspace {
   user_id: string;
   name: string;
   ad_spend_tax_percentage: number;
+  /** Prefixos das campanhas desta área (ex.: "csx-"). Null = gasto inteiro, como hoje. */
+  campaign_prefixes?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -23,7 +25,7 @@ export function useWorkspaces() {
   const effectiveUserId = isImpersonating && target ? target.userId : user?.id;
   const impersonationParam = isImpersonating && target ? `?target_user_id=${target.userId}` : '';
 
-  const { data: workspaces = [], isLoading } = useQuery<Workspace[]>({
+  const { data: workspaces = [], isLoading, isSuccess, isError, isFetching } = useQuery<Workspace[]>({
     queryKey: ['workspaces', effectiveUserId],
     queryFn: async () => {
       return api.get<Workspace[]>(`/workspaces${impersonationParam}`);
@@ -55,6 +57,20 @@ export function useWorkspaces() {
     }
   }, [queryClient, toast]);
 
+  const updateCampaignPrefixes = useCallback(async (workspaceId: string, prefixes: string) => {
+    try {
+      await api.patch(`/workspaces/${workspaceId}/campaign-prefixes`, {
+        campaign_prefixes: prefixes.trim() ? prefixes.trim() : null,
+      });
+      queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+      toast({ title: 'Prefixo das campanhas salvo' });
+      return true;
+    } catch (err: any) {
+      toast({ title: 'Erro ao salvar o prefixo', description: err.message, variant: 'destructive' });
+      return false;
+    }
+  }, [queryClient, toast]);
+
   const deleteWorkspace = useCallback(async (workspaceId: string) => {
     try {
       await api.delete(`/workspaces/${workspaceId}`);
@@ -70,8 +86,12 @@ export function useWorkspaces() {
   return {
     workspaces,
     isLoading,
+    isSuccess,
+    isError,
+    isFetching,
     createWorkspace,
     updateWorkspace,
+    updateCampaignPrefixes,
     deleteWorkspace,
   };
 }

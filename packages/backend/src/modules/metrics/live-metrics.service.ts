@@ -10,6 +10,13 @@ import {
 } from '../../shared/helpers/currency';
 import { toExclusiveEndDate, toStartOfDayUTC } from '../../shared/helpers/date-range';
 import { META_API_VERSION } from '../../shared/constants/meta-api';
+import {
+  campaignInScope,
+  dedupeConnections,
+  loadWorkspacePrefixes,
+  spendScopeForWorkspace,
+  type SpendScope,
+} from '../../shared/campaign-prefix';
 
 const FB_API_VERSION = META_API_VERSION;
 const FB_GRAPH_URL = `https://graph.facebook.com/${FB_API_VERSION}`;
@@ -94,10 +101,8 @@ export class LiveMetricsService {
     const t0 = Date.now();
     this.logger.log(`[getCampaigns] START | range=${filters.from}..${filters.to}`);
 
-    let connections = await this.getActiveConnections(userId, filters.workspace_id);
-    if (filters.connection_ids?.length) {
-      connections = connections.filter((c) => filters.connection_ids!.includes(c.id));
-    }
+    const scope = await this.spendScope(userId, filters.workspace_id);
+    const connections = await this.connectionsForScope(userId, filters, scope);
     if (connections.length === 0) {
       this.logger.log(`[getCampaigns] No active connections — returning empty`);
       return [];
@@ -108,7 +113,10 @@ export class LiveMetricsService {
 
     // Step 1: Fetch only campaigns first — if none have data, skip ads entirely
     const t1 = Date.now();
-    const fbCampaigns = await this.fetchAllConnectionsCampaigns(connections, since, until);
+    let fbCampaigns = await this.fetchAllConnectionsCampaigns(connections, since, until);
+    if (scope.kind === 'match' || scope.kind === 'unclaimed') {
+      fbCampaigns = fbCampaigns.filter((c) => campaignInScope(c.name, scope));
+    }
     this.logger.log(`[getCampaigns] Step 1 (campaigns only) done in ${Date.now() - t1}ms | ${fbCampaigns.length} campaign(s) with activity`);
 
     if (fbCampaigns.length === 0) {
@@ -183,13 +191,18 @@ export class LiveMetricsService {
 
     this.logger.log(`[getCampaigns] DONE in ${Date.now() - t0}ms | total=${result.length} total_spend=R$${result.reduce((s, c) => s + c.spend, 0).toFixed(2)}`);
 
-    this.persistFacebookData(userId, filters.workspace_id || null, {
-      campaigns: fbCampaigns,
-      adSets: fbAdSets,
-      ads: fbAds,
-      since,
-      until,
-    });
+    // Fora do modo legado a conta é compartilhada. Não regrava a campanha na
+    // área que está na tela: isso mudaria o workspace_id de uma linha que já
+    // pertence à outra área.
+    if (scope.kind === 'legacy') {
+      this.persistFacebookData(userId, filters.workspace_id || null, {
+        campaigns: fbCampaigns,
+        adSets: fbAdSets,
+        ads: fbAds,
+        since,
+        until,
+      });
+    }
 
     return result;
   }
@@ -198,18 +211,20 @@ export class LiveMetricsService {
   // Public API: Ad Sets
   // ============================================
   async getAdSets(userId: string, filters: AdSetFilters) {
-    let connections = await this.getActiveConnections(userId, filters.workspace_id);
-    if (filters.connection_ids?.length) {
-      connections = connections.filter((c) => filters.connection_ids!.includes(c.id));
-    }
+    const scope = await this.spendScope(userId, filters.workspace_id);
+    const connections = await this.connectionsForScope(userId, filters, scope);
     if (connections.length === 0) return [];
 
     const { since, until } = this.resolveRange(filters);
 
     // Fetch ad sets: use /{campaign_id}/adsets when campaign_ids provided, otherwise /{ad_account_id}/adsets
-    const fbAdSets = filters.campaign_ids?.length
+    let fbAdSets = filters.campaign_ids?.length
       ? await this.fetchAdSetsByCampaignIds(connections, filters.campaign_ids, since, until)
       : await this.fetchAllConnectionsAdSets(connections, since, until);
+    const allowedCampaigns = await this.campaignIdsInScope(connections, since, until, scope);
+    if (allowedCampaigns) {
+      fbAdSets = fbAdSets.filter((adSet) => allowedCampaigns.has(adSet.facebookCampaignId));
+    }
 
     if (fbAdSets.length === 0) return [];
 
@@ -273,12 +288,14 @@ export class LiveMetricsService {
       };
     });
 
-    this.persistFacebookData(userId, filters.workspace_id || null, {
-      adSets: fbAdSets,
-      ads: fbAds,
-      since,
-      until,
-    });
+    if (scope.kind === 'legacy') {
+      this.persistFacebookData(userId, filters.workspace_id || null, {
+        adSets: fbAdSets,
+        ads: fbAds,
+        since,
+        until,
+      });
+    }
 
     return mapped;
   }
@@ -287,10 +304,8 @@ export class LiveMetricsService {
   // Public API: Ads
   // ============================================
   async getAds(userId: string, filters: AdFilters) {
-    let connections = await this.getActiveConnections(userId, filters.workspace_id);
-    if (filters.connection_ids?.length) {
-      connections = connections.filter((c) => filters.connection_ids!.includes(c.id));
-    }
+    const scope = await this.spendScope(userId, filters.workspace_id);
+    const connections = await this.connectionsForScope(userId, filters, scope);
     if (connections.length === 0) return [];
 
     const { since, until } = this.resolveRange(filters);
@@ -304,6 +319,10 @@ export class LiveMetricsService {
       fbAds = await this.fetchAdsByParentIds(connections, filters.campaign_ids, 'campaign', since, until);
     } else {
       fbAds = await this.fetchAllConnectionsAds(connections, since, until);
+    }
+    const allowedCampaigns = await this.campaignIdsInScope(connections, since, until, scope);
+    if (allowedCampaigns) {
+      fbAds = fbAds.filter((ad) => allowedCampaigns.has(ad.facebookCampaignId));
     }
     if (fbAds.length === 0) return [];
 
@@ -341,11 +360,13 @@ export class LiveMetricsService {
       };
     });
 
-    this.persistFacebookData(userId, filters.workspace_id || null, {
-      ads: fbAds,
-      since,
-      until,
-    });
+    if (scope.kind === 'legacy') {
+      this.persistFacebookData(userId, filters.workspace_id || null, {
+        ads: fbAds,
+        since,
+        until,
+      });
+    }
 
     return mapped;
   }
@@ -505,10 +526,8 @@ export class LiveMetricsService {
     userId: string,
     filters: DashboardFilters,
   ): Promise<{ total: number; byDate: Map<string, number> }> {
-    let connections = await this.getActiveConnections(userId, filters.workspace_id);
-    if (filters.connection_ids?.length) {
-      connections = connections.filter((c) => filters.connection_ids!.includes(c.id));
-    }
+    const scope = await this.spendScope(userId, filters.workspace_id);
+    const connections = await this.connectionsForScope(userId, filters, scope);
     if (connections.length === 0) {
       return { total: 0, byDate: new Map() };
     }
@@ -517,6 +536,7 @@ export class LiveMetricsService {
     const byDate = new Map<string, number>();
     let total = 0;
     for (const d of dailySpend as any[]) {
+      if (!campaignInScope(d.campaign_name, scope)) continue;
       const v = Number(d.spend ?? 0);
       total += v;
       byDate.set(d.date, (byDate.get(d.date) ?? 0) + v);
@@ -528,18 +548,16 @@ export class LiveMetricsService {
   // Public API: Daily spend (for funnel charts)
   // ============================================
   async getDailyAdSpend(userId: string, filters: DateRangeFilters) {
-    let connections = await this.getActiveConnections(userId, filters.workspace_id);
-    if (filters.connection_ids?.length) {
-      connections = connections.filter((c) => filters.connection_ids!.includes(c.id));
-    }
+    const scope = await this.spendScope(userId, filters.workspace_id);
+    const connections = await this.connectionsForScope(userId, filters, scope);
     if (connections.length === 0) {
       return [];
     }
 
     const { since, until } = this.resolveRange(filters);
     const result = await this.fetchAllConnectionsDailyInsights(connections, since, until);
-
-    return result;
+    if (scope.kind === 'legacy' || scope.kind === 'all') return result;
+    return result.filter((row: { campaign_name?: string | null }) => campaignInScope(row.campaign_name, scope));
   }
 
   // ============================================
@@ -749,6 +767,47 @@ export class LiveMetricsService {
   // ============================================
   // Private: Get active Facebook connections
   // ============================================
+  /**
+   * Sem prefixo configurado, o escopo é legado: a área vê as contas ligadas
+   * a ela, inteiras. É o número de hoje. "Todas as áreas" (sem workspace)
+   * também não filtra nome.
+   */
+  private async spendScope(userId: string, workspaceId?: string): Promise<SpendScope> {
+    const loaded = await loadWorkspacePrefixes(this.supabase.getClient(), userId);
+    if (!loaded) return { kind: 'legacy' };
+    return spendScopeForWorkspace(loaded, workspaceId ?? null);
+  }
+
+  private async connectionsForScope(
+    userId: string,
+    filters: DateRangeFilters,
+    scope: SpendScope,
+  ): Promise<ActiveConnection[]> {
+    const shared = scope.kind !== 'legacy';
+    let connections = await this.getActiveConnections(userId, shared ? undefined : filters.workspace_id);
+    if (shared) connections = dedupeConnections(connections);
+    if (filters.connection_ids?.length) {
+      connections = connections.filter((connection) => filters.connection_ids!.includes(connection.id));
+    }
+    return connections;
+  }
+
+  /** null = não filtrar por campanha (legado ou todas as áreas). */
+  private async campaignIdsInScope(
+    connections: ActiveConnection[],
+    since: string,
+    until: string,
+    scope: SpendScope,
+  ): Promise<Set<string> | null> {
+    if (scope.kind === 'legacy' || scope.kind === 'all') return null;
+    const campaigns = await this.fetchAllConnectionsCampaigns(connections, since, until);
+    const ids = new Set<string>();
+    for (const campaign of campaigns) {
+      if (campaignInScope(campaign.name, scope)) ids.add(campaign.facebook_campaign_id);
+    }
+    return ids;
+  }
+
   private async getActiveConnections(userId: string, workspaceId?: string): Promise<ActiveConnection[]> {
     const client = this.supabase.getClient();
     let query = client
@@ -1113,6 +1172,7 @@ export class LiveMetricsService {
       return {
         campaign_id: row.campaign_id,
         facebook_campaign_id: row.campaign_id,
+        campaign_name: row.campaign_name ?? null,
         date: row.date_start,
         spend,
         impressions,

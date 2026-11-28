@@ -5,6 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ProfileCard } from '@/components/profile/ProfileCard';
 import { AppearanceCard } from '@/components/settings/AppearanceCard';
 import { UsersCard } from '@/components/settings/UsersCard';
+import { CampaignPrefixesCard } from '@/components/settings/CampaignPrefixesCard';
 import { api } from '@/lib/api';
 
 // Plano e Custos saíram: não há cobrança neste painel, e um endereço antigo
@@ -44,6 +45,8 @@ export default function Settings() {
           <h1 className="text-xl font-semibold text-foreground">Configurações</h1>
           <p className="text-sm text-muted-foreground/70 mt-1">Gerencie sua conta e preferências</p>
         </div>
+
+        <CampaignPrefixesCard />
 
         <Tabs value={currentTab} onValueChange={handleTabChange} className="space-y-6">
           <TabsList>

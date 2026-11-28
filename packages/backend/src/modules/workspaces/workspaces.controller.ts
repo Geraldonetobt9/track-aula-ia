@@ -15,6 +15,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { WorkspacesService } from './workspaces.service';
 import { CreateWorkspaceDto } from './dto/create-workspace.dto';
 import { UpdateAdSpendTaxDto } from './dto/update-ad-spend-tax.dto';
+import { UpdateCampaignPrefixesDto } from './dto/update-campaign-prefixes.dto';
 
 @Controller('workspaces')
 @UseGuards(AuthGuard)
@@ -45,6 +46,19 @@ export class WorkspacesController {
     @Body() dto: CreateWorkspaceDto,
   ) {
     return this.workspacesService.update(userId, id, dto.name);
+  }
+
+  @Patch(':id/campaign-prefixes')
+  updateCampaignPrefixes(
+    @CurrentUser('id') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateCampaignPrefixesDto,
+  ) {
+    return this.workspacesService.updateCampaignPrefixes(
+      userId,
+      id,
+      dto.campaign_prefixes ?? null,
+    );
   }
 
   @Patch(':id/ad-spend-tax')

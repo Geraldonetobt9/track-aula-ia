@@ -4,6 +4,7 @@ import { useImpersonation } from '@/contexts/ImpersonationContext';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { api } from '@/lib/api';
 import { format } from 'date-fns';
+import { metricsWorkspaceParam } from '@/lib/active-workspace';
 
 export interface CampaignsFunnelData {
   linkClicks: number;
@@ -25,7 +26,8 @@ export function useCampaignsFunnel(
   const { user } = useAuth();
   const { getEffectiveUserId, isImpersonating, target } = useImpersonation();
   const effectiveId = getEffectiveUserId(user?.id);
-  const { activeWorkspaceId } = useWorkspaceContext();
+  const { activeWorkspaceId, aggregateAll } = useWorkspaceContext();
+  const workspaceParam = metricsWorkspaceParam(activeWorkspaceId, aggregateAll);
   const [data, setData] = useState<Omit<CampaignsFunnelData, 'loading'>>({
     linkClicks: 0,
     landingPageViews: 0,
@@ -43,7 +45,7 @@ export function useCampaignsFunnel(
     let cancelled = false;
 
     const run = async () => {
-      if (!effectiveId || !activeWorkspaceId || campaignIdsKey === '') {
+      if (!effectiveId || !workspaceParam.enabled || campaignIdsKey === '') {
         setData({ linkClicks: 0, landingPageViews: 0, initiateCheckouts: 0, sales: 0 });
         setLoading(false);
         return;
@@ -54,7 +56,7 @@ export function useCampaignsFunnel(
         const params = new URLSearchParams();
         params.set('from', format(dateRange.start, 'yyyy-MM-dd'));
         params.set('to', format(dateRange.end, 'yyyy-MM-dd'));
-        params.set('workspace_id', activeWorkspaceId);
+        if (workspaceParam.workspaceId) params.set('workspace_id', workspaceParam.workspaceId);
         if (targetUserId) params.set('target_user_id', targetUserId);
 
         const rows = await api.get<any[]>(`/metrics/daily-spend?${params}`);
@@ -85,7 +87,7 @@ export function useCampaignsFunnel(
     return () => {
       cancelled = true;
     };
-  }, [effectiveId, activeWorkspaceId, rangeFrom, rangeTo, campaignIdsKey, targetUserId]);
+  }, [effectiveId, activeWorkspaceId, aggregateAll, rangeFrom, rangeTo, campaignIdsKey, targetUserId]);
 
   return { ...data, loading };
 }
