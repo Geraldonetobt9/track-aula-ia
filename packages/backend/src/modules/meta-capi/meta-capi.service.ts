@@ -23,6 +23,8 @@ export interface WorkspaceTrackingConfig {
   param: TrackingParam;
   domain: string | null;
   pixelId: string | null;
+  /** Valor do ViewContent em BRL. Null = o evento sai sem value. */
+  viewContentValue: number | null;
   token: string | null;
   testEventCode: string | null;
 }
@@ -61,6 +63,11 @@ interface SendResult {
   response: unknown;
   fbtraceId: string | null;
   error: string | null;
+}
+
+function viewContentAmount(raw: unknown): number | null {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+  return Number.isFinite(n) && n > 0 && n < 100000 ? Math.round(n * 100) / 100 : null;
 }
 
 const WEB_EVENT_NAME: Record<WebEventInput['type'], string> = {
@@ -133,14 +140,20 @@ export class MetaCapiService {
     const cached = this.cache.get<WorkspaceTrackingConfig | 'none'>(key);
     if (cached) return cached === 'none' ? null : cached;
 
-    const { data, error } = await this.supabase
-      .getClient()
-      .from('workspaces')
-      .select(
-        'id, user_id, tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser',
-      )
-      .eq('id', workspaceId)
-      .maybeSingle();
+    const columns =
+      'id, user_id, tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser, view_content_value';
+    const client = this.supabase.getClient();
+    let { data, error } = await client.from('workspaces').select(columns).eq('id', workspaceId).maybeSingle();
+    // A coluna é nova. Sem ela o rastreio e o pixel continuam, só sem valor no ViewContent.
+    if (error && /view_content_value/i.test(`${error.message ?? ''} ${error.code ?? ''}`)) {
+      const retry = await client
+        .from('workspaces')
+        .select(columns.replace(', view_content_value', ''))
+        .eq('id', workspaceId)
+        .maybeSingle();
+      data = retry.data ? ({ ...(retry.data as unknown as Record<string, unknown>), view_content_value: null } as typeof data) : null;
+      error = retry.error;
+    }
 
     // Sem a migration (coluna inexistente) ou área desconhecida: sem CAPI, e
     // o rastreio segue funcionando com os padrões.
@@ -166,6 +179,7 @@ export class MetaCapiService {
       param: (TRACKING_PARAMS as readonly string[]).includes(data.tracking_param) ? data.tracking_param : 'sck',
       domain: data.tracking_domain ?? null,
       pixelId: data.meta_pixel_id ?? null,
+      viewContentValue: viewContentAmount(data.view_content_value),
       token,
       testEventCode: data.meta_test_event_code ?? null,
     };

@@ -4,8 +4,8 @@ import { AsyncLocalStorage } from 'async_hooks';
  * O que um webhook de venda carrega de uma ponta à outra do processamento,
  * sem passar parâmetro pelos 16 processors.
  *
- * trackingRef: o indexador stl_<sessão> que o snippet escreveu no link do
- *   checkout. Cada plataforma o devolve num caminho diferente
+ * trackingRef: o indexador que o snippet escreveu no link do
+ *   checkout (stl_<uuid> antigo, ou stl + base62 novo). Cada plataforma o devolve num caminho diferente
  *   (data.purchase.origin.sck, TrackingParameters.sck, saleMetas[xcod],
  *   data.tracker.code1...). Em vez de um mapa por plataforma, o corpo cru é
  *   varrido pelo formato do indexador: vale para qualquer plataforma, qualquer
@@ -22,9 +22,4 @@ export interface WebhookContext {
 
 export const webhookContext = new AsyncLocalStorage<WebhookContext>();
 
-const TRACKING_REF = /stl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-export function extractTrackingRef(raw: string | null | undefined): string | null {
-  const match = raw?.match(TRACKING_REF);
-  return match ? match[0].toLowerCase() : null;
-}
+export { extractTrackingRef } from './tracking-ref';

@@ -10,6 +10,8 @@ export interface CapiSettings {
   meta_pixel_id: string | null;
   meta_test_event_code: string | null;
   meta_mirror_browser: boolean;
+  /** Valor do ViewContent em BRL. Null = evento sem value. */
+  view_content_value: number | null;
   /** O token nunca volta: só se sabe se existe. */
   has_capi_token: boolean;
 }
@@ -23,6 +25,7 @@ export interface CapiSettingsUpdate {
   meta_capi_token?: string;
   meta_test_event_code?: string;
   meta_mirror_browser?: boolean;
+  view_content_value?: number | null;
 }
 
 export interface CapiEventRow {

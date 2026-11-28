@@ -4,6 +4,7 @@ import { SupabaseService } from '../../../shared/services/supabase.service';
 import { PlanLimitsService } from '../../plan-limits/plan-limits.service';
 import { StripeOverageService } from '../../stripe/stripe-overage.service';
 import { VisitorMatchingService } from '../../tracking/visitor-matching.service';
+import { checkoutToken } from '../../../shared/helpers/tracking-ref';
 
 const mockSupabase = {
   getClient: jest.fn().mockReturnValue({
@@ -330,6 +331,22 @@ describe('SalesService', () => {
           original_amount: 97,
           tracking_ref: 'stl_0b7c9f4e-1a2b-4c3d-8e9f-001122334455',
         },
+      }));
+    });
+
+    it('o token curto do sck tambem sai do ad_id e volta como stl_<uuid>', async () => {
+      const sid = '0b7c9f4e-1a2b-4c3d-8e9f-001122334455';
+      const persistSpy = jest.spyOn(service as any, 'persist').mockResolvedValue({ id: 'sale-short' });
+
+      await service.upsertFromWebhook({
+        user_id: 'user-1', status: 'approved', external_id: 'ext-short',
+        ad_id: checkoutToken(sid),
+        metadata: {},
+      });
+
+      expect(persistSpy).toHaveBeenCalledWith(expect.objectContaining({
+        ad_id: null,
+        metadata: { tracking_ref: `stl_${sid}` },
       }));
     });
 

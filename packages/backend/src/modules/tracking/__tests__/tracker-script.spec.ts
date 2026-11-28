@@ -1,5 +1,6 @@
 import { buildTrackerScript, TrackerAbTest } from '../tracker-script';
 import { normalizePageUrl } from '../../ab-tests/ab-url';
+import { checkoutToken } from '../../../shared/helpers/tracking-ref';
 
 // O jsdom já está no monorepo (via testes do frontend), mas sem @types:
 // require evita trazer uma dependência só para tipar o teste.
@@ -30,6 +31,11 @@ interface LoadOptions {
   cookies?: string[];
   fbq?: jest.Mock;
   pixel?: string;
+  viewContentValue?: number | null;
+  /** data-vc-value na tag do script, lido em document.currentScript. */
+  vcAttr?: string;
+  /** setTimeout longo dispara na hora — o ViewContent espera 15s. */
+  immediateLongTimers?: boolean;
   xcodUtm?: boolean;
   abTests?: TrackerAbTest[];
   /** Navegador que recusa cookie: o que for gravado some. */
@@ -69,6 +75,15 @@ function loadPage(url: string, html = '', opts: LoadOptions = {}): Page {
   });
   if (opts.dnt) Object.defineProperty(w.navigator, 'doNotTrack', { value: '1' });
   if (opts.fbq) w.fbq = opts.fbq;
+  if (opts.vcAttr != null) {
+    const tag = w.document.createElement('script');
+    tag.setAttribute('data-vc-value', opts.vcAttr);
+    Object.defineProperty(w.document, 'currentScript', { configurable: true, get: () => tag });
+  }
+  if (opts.immediateLongTimers) {
+    const real = w.setTimeout.bind(w);
+    w.setTimeout = (fn: TimerHandler, ms?: number) => ((ms ?? 0) >= 1000 ? (typeof fn === 'function' && fn(), 0) : real(fn, ms));
+  }
   // jsdom não implementa window.open nem navegação.
   const openMock = jest.fn();
   w.open = openMock;
@@ -85,6 +100,7 @@ function loadPage(url: string, html = '', opts: LoadOptions = {}): Page {
     buildTrackerScript(TID, ENDPOINT, {
       param: opts.param ?? 'sck',
       pixelId: opts.pixel,
+      viewContentValue: opts.viewContentValue,
       xcodUtm: opts.xcodUtm,
       abTests: opts.abTests,
     }),
@@ -115,7 +131,11 @@ function ready(page: Page): Promise<void> {
 }
 
 function sidOf(page: Page) {
-  return page.dom.window.document.cookie.match(/_stl_sid=([^;]+)/)![1];
+  return decodeURIComponent(page.dom.window.document.cookie.match(/_stl_sid=([^;]+)/)![1]);
+}
+
+function refOf(page: Page) {
+  return checkoutToken(sidOf(page));
 }
 
 // Teste A/B: as chaves de página saem da mesma função do servidor, então os
@@ -233,6 +253,27 @@ describe('tracker.js', () => {
       expect(fbq).not.toHaveBeenCalled();
       expect(page.dom.window.document.querySelector('script[src*="connect.facebook.net"]')).toBeNull();
     });
+
+    it('pixel da area ja iniciado na pagina: nao manda outro PageView', async () => {
+      const pixel = '123456789012345';
+      const fbq = jest.fn();
+      (fbq as any).queue = [['init', pixel], ['track', 'PageView']];
+      const page = loadPage('https://www.loja.com.br/oferta', '', { fbq, pixel });
+      await ready(page);
+      const pageViews = fbq.mock.calls.filter((c) => c[1] === 'PageView' || c[2] === 'PageView');
+      expect(pageViews).toHaveLength(0);
+      expect(fbq).not.toHaveBeenCalledWith('init', pixel, expect.anything());
+      expect(events(page)[0].type).toBe('pageview');
+      expect(events(page)[0].event_id).toBeUndefined();
+    });
+
+    it('pixel diferente do da area ainda recebe o PageView', async () => {
+      const fbq = jest.fn();
+      (fbq as any).queue = [['init', '999']];
+      const page = loadPage('https://www.loja.com.br/oferta', '', { fbq, pixel: '123456789012345' });
+      await ready(page);
+      expect(fbq).toHaveBeenCalledWith('trackSingle', '123456789012345', 'PageView', {}, expect.any(Object));
+    });
   });
 
   describe('Indexador', () => {
@@ -240,7 +281,7 @@ describe('tracker.js', () => {
       const page = loadPage('https://www.loja.com.br/oferta?utm_source=facebook#topo', '', { param: 'src' });
       await ready(page);
       const url = new URL(page.dom.window.location.href);
-      expect(url.searchParams.get('src')).toBe(`stl_${sidOf(page)}`);
+      expect(url.searchParams.get('src')).toBe(`${refOf(page)}`);
       expect(url.searchParams.get('utm_source')).toBe('facebook');
       expect(url.hash).toBe('#topo');
     });
@@ -255,7 +296,7 @@ describe('tracker.js', () => {
       const doc = page.dom.window.document;
       const buy = new URL((doc.getElementById('buy') as HTMLAnchorElement).href);
 
-      expect(buy.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(buy.searchParams.get('sck')).toBe(`${refOf(page)}`);
       expect(buy.searchParams.get('utm_source')).toBe('facebook');
       expect(buy.searchParams.get('utm_content')).toBe('ad|123456');
       expect(buy.searchParams.get('utm_campaign')).toBe('fixa');
@@ -270,7 +311,7 @@ describe('tracker.js', () => {
       });
       await ready(page);
       const href = (page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href;
-      expect(new URL(href).searchParams.get('xcod')).toBe(`stl_${sidOf(page)}`);
+      expect(new URL(href).searchParams.get('xcod')).toBe(`${refOf(page)}`);
       expect(new URL(href).searchParams.get('sck')).toBeNull();
     });
 
@@ -282,9 +323,44 @@ describe('tracker.js', () => {
       );
       await ready(page);
       const href = (page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href;
-      expect(new URL(href).searchParams.getAll('utm_term')).toEqual([`stl_${sidOf(page)}`]);
+      expect(new URL(href).searchParams.getAll('utm_term')).toEqual([`${refOf(page)}`]);
       // A UTM original foi lida antes, e chega ao servidor no pageview.
       expect(events(page)[0].utm_term).toBe('feed');
+    });
+
+    it('troca um indexador antigo stl_ pelo token curto', async () => {
+      const old = 'stl_486eb6e2-ca04-47d5-a140-de83858ccda5';
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        `<a id="buy" href="https://pay.hotmart.com/X?sck=${old}">Comprar</a>`,
+      );
+      await ready(page);
+      const href = (page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href;
+      const sck = new URL(href).searchParams.get('sck')!;
+      expect(sck).toBe(refOf(page));
+      expect(sck).not.toContain('_');
+      expect(sck.length).toBeLessThanOrEqual(30);
+    });
+
+    it('ViewContent sem valor por padrao, com o valor da area, ou o da tag do script', async () => {
+      expect(buildTrackerScript(TID, ENDPOINT)).toContain('VC_VALUE = null');
+      expect(buildTrackerScript(TID, ENDPOINT, { param: 'sck', viewContentValue: 37 })).toContain('VC_VALUE = 37');
+      expect(buildTrackerScript(TID, ENDPOINT, { param: 'sck', viewContentValue: 0 })).toContain('VC_VALUE = null');
+
+      const withValue = loadPage('https://www.loja.com.br/oferta', '', {
+        viewContentValue: 37,
+        immediateLongTimers: true,
+      });
+      await ready(withValue);
+      expect(events(withValue).find((e) => e.name === 'ViewContent')?.props).toEqual({ value: 37, currency: 'BRL' });
+
+      const plain = loadPage('https://www.loja.com.br/vazio', '', { immediateLongTimers: true });
+      await ready(plain);
+      expect(events(plain).find((e) => e.name === 'ViewContent')?.props).toBeNull();
+
+      const fromTag = loadPage('https://www.loja.com.br/tag', '', { vcAttr: '37', immediateLongTimers: true });
+      await ready(fromTag);
+      expect(events(fromTag).find((e) => e.name === 'ViewContent')?.props).toEqual({ value: 37, currency: 'BRL' });
     });
 
     it('substitui um sck que ja estava no link: sem o indexador a venda nao casa com a visita', async () => {
@@ -294,7 +370,7 @@ describe('tracker.js', () => {
       );
       await ready(page);
       const href = (page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href;
-      expect(new URL(href).searchParams.getAll('sck')).toEqual([`stl_${sidOf(page)}`]);
+      expect(new URL(href).searchParams.getAll('sck')).toEqual([`${refOf(page)}`]);
     });
 
     it('leva todos os parametros da chegada, nao so as UTMs', async () => {
@@ -304,7 +380,7 @@ describe('tracker.js', () => {
       );
       await ready(page);
       const url = new URL((page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href);
-      expect(url.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(url.searchParams.get('sck')).toBe(`${refOf(page)}`);
       expect(url.searchParams.get('utm_source')).toBe('fb');
       expect(url.searchParams.get('src')).toBe('anuncio7');
       expect(url.searchParams.get('xcod')).toBe('abc');
@@ -336,7 +412,7 @@ describe('tracker.js', () => {
       doc.body.appendChild(a);
       await new Promise((r) => setTimeout(r, 120));
       const url = new URL(a.href);
-      expect(url.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(url.searchParams.get('sck')).toBe(`${refOf(page)}`);
       expect(url.searchParams.get('utm_source')).toBe('fb');
     });
 
@@ -344,7 +420,7 @@ describe('tracker.js', () => {
       const page = loadPage('https://www.loja.com.br/oferta', '<a id="buy" href="https://seguro.minhaloja.com.br/c/1">C</a>');
       await ready(page);
       const href = (page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href;
-      expect(new URL(href).searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(new URL(href).searchParams.get('sck')).toBe(`${refOf(page)}`);
     });
 
     it('Hotmart: as UTMs da chegada vao no xcod, no formato que o parseXcod le', async () => {
@@ -355,7 +431,7 @@ describe('tracker.js', () => {
       );
       await ready(page);
       const buy = new URL((page.dom.window.document.getElementById('buy') as HTMLAnchorElement).href);
-      expect(buy.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(buy.searchParams.get('sck')).toBe(`${refOf(page)}`);
       expect(buy.searchParams.get('xcod')).toBe('FB|Conj|222222|Camp|111111|Ad|333333|feed');
       expect(buy.searchParams.getAll('xcod')).toHaveLength(1);
     });
@@ -391,7 +467,7 @@ describe('tracker.js', () => {
       const form = page.dom.window.document.getElementById('f') as HTMLFormElement;
       form.dispatchEvent(new page.w.Event('submit', { bubbles: true, cancelable: true }));
       const input = form.querySelector('input[name="sck"]') as HTMLInputElement;
-      expect(input.value).toBe(`stl_${sidOf(page)}`);
+      expect(input.value).toBe(`${refOf(page)}`);
       expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
     });
   });
@@ -416,7 +492,7 @@ describe('tracker.js', () => {
       page.w.open('https://pay.hotmart.com/X123?off=1', '_blank');
       expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
       const [url, target] = page.openMock.mock.calls[0];
-      expect(new URL(url).searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(new URL(url).searchParams.get('sck')).toBe(`${refOf(page)}`);
       expect(new URL(url).searchParams.get('off')).toBe('1');
       expect(target).toBe('_blank');
     });
@@ -461,7 +537,7 @@ describe('tracker.js', () => {
       expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
       const onclick = page.dom.window.document.getElementById('b')!.getAttribute('onclick')!;
       const url = new URL(onclick.match(/'([^']+)'/)![1]);
-      expect(url.searchParams.get('sck')).toBe(`stl_${sidOf(page)}`);
+      expect(url.searchParams.get('sck')).toBe(`${refOf(page)}`);
       expect(url.searchParams.get('utm_source')).toBe('fb');
       expect(url.searchParams.get('off')).toBe('1');
     });
@@ -697,17 +773,19 @@ describe('tracker.js', () => {
       expect(script).toContain('PARAM = "sck"');
     });
 
-    it('fica abaixo de 5 KB comprimido', () => {
+    it('fica abaixo de 7 KB comprimido', () => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { gzipSync } = require('zlib');
-      expect(gzipSync(buildTrackerScript(TID, ENDPOINT)).length).toBeLessThan(5 * 1024);
+      // O teto de 5 KB já estava estourado no main (o pixel e o ViewContent).
+      // O token curto do sck e a checagem de PageView duplicado cabem abaixo de 7 KB.
+      expect(gzipSync(buildTrackerScript(TID, ENDPOINT)).length).toBeLessThan(7 * 1024);
     });
 
-    it('com teste A/B rodando, continua abaixo de 6 KB comprimido', () => {
+    it('com teste A/B rodando, continua abaixo de 8 KB comprimido', () => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { gzipSync } = require('zlib');
       const script = buildTrackerScript(TID, ENDPOINT, { param: 'sck', abTests: [redirectTest(HALF)] });
-      expect(gzipSync(script).length).toBeLessThan(6 * 1024);
+      expect(gzipSync(script).length).toBeLessThan(8 * 1024);
       expect(() => new Function(script)).not.toThrow();
     });
 

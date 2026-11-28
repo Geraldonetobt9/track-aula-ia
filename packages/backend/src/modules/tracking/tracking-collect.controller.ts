@@ -124,6 +124,7 @@ export class TrackingCollectController {
       buildTrackerScript(workspaceId, this.collectUrl(req), {
         param: config?.param ?? 'sck',
         pixelId: config?.pixelId ?? null,
+        viewContentValue: config?.viewContentValue ?? null,
         xcodUtm: config?.platform === 'hotmart',
         abTests,
       }),

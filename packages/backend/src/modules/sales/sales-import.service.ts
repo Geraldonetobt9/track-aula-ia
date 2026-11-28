@@ -6,6 +6,7 @@ import { SupabaseService } from '../../shared/services/supabase.service';
 import { SalesService } from './sales.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import { parseXcod, extractAdIdFromValue } from '../webhooks/processors/hotmart-tracking.util';
+import { extractTrackingRef } from '../../shared/helpers/tracking-ref';
 
 const MAX_ROWS = 5000;
 const IMPORT_TZ = 'America/Sao_Paulo';
@@ -22,17 +23,13 @@ const REQUIRED_COLUMNS = [
 const AMOUNT_COLUMN = 'Valor que você recebeu convertido';
 const NET_COLUMN = 'Faturamento líquido';
 const APPROVED_STATUS = new Set(['aprovado', 'completo']);
-const INDEXER = /stl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
 /** O xcod do rastreador é a string com "|" (utm_source|conjunto|id|...). Um id solto é o src. */
 export function looksLikeXcod(value: string): boolean {
   return value.includes('|');
 }
 
 export function extractIndexer(value: string | undefined): string | null {
-  if (!value) return null;
-  const match = value.match(INDEXER);
-  return match ? match[0].toLowerCase() : null;
+  return extractTrackingRef(value ?? null);
 }
 
 function parseAmount(raw: string | undefined): number | null {

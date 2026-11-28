@@ -1,4 +1,5 @@
 import { parseXcod } from '../hotmart-tracking.util';
+import { isTrackingToken } from '../../../../shared/helpers/tracking-ref';
 import { CheckoutSpec, MoneyPath } from './checkout-specs';
 
 /**
@@ -143,7 +144,7 @@ export function parseCheckout(spec: CheckoutSpec, body: unknown): ParsedCheckout
   // o indexador do rastreio.
   if (spec.xcodPath) {
     const xcod = str(body, [spec.xcodPath], 1000);
-    if (xcod && !xcod.startsWith('stl_')) {
+    if (xcod && !isTrackingToken(xcod)) {
       const p = parseXcod(xcod);
       utmSource ??= p.utm_source;
       utmMedium ??= p.utm_medium;
@@ -154,7 +155,7 @@ export function parseCheckout(spec: CheckoutSpec, body: unknown): ParsedCheckout
   }
 
   // O indexador em utm_term (Yampi, Wiapy, Doppus) não é UTM de verdade.
-  if (utmTerm?.startsWith('stl_')) utmTerm = null;
+  if (isTrackingToken(utmTerm)) utmTerm = null;
 
   return {
     decision,
