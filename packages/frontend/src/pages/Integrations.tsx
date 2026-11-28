@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Layers } from 'lucide-react';
 
 export default function Integrations() {
-  const { activeWorkspaceId, workspaces } = useWorkspaceContext();
+  const { activeWorkspaceId, workspaces, workspacesReady, workspacesError } = useWorkspaceContext();
   const hasWorkspace = workspaces.length > 0 && !!activeWorkspaceId;
 
   return (
@@ -27,14 +27,18 @@ export default function Integrations() {
           </p>
         </div>
 
-        {!hasWorkspace ? (
+        {!workspacesReady ? (
+          <p className="py-16 text-center text-sm text-muted-foreground">Carregando áreas…</p>
+        ) : workspacesError && !hasWorkspace ? (
+          <p className="py-16 text-center text-sm text-muted-foreground">Não foi possível carregar as áreas. Atualize a página.</p>
+        ) : !hasWorkspace ? (
           <Card className="border-dashed border-foreground/10">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
                 <Layers className="h-7 w-7 text-accent-readable" />
               </div>
               <h2 className="text-lg font-semibold text-foreground mb-1">Nenhuma área criada</h2>
-              <p className="text-sm text-muted-foreground/70 max-w-sm">Crie uma área no Dashboard para começar a conectar integrações.</p>
+              <p className="text-sm text-muted-foreground/70 max-w-sm">Use Nova área no menu à esquerda para criar a primeira.</p>
             </CardContent>
           </Card>
         ) : (

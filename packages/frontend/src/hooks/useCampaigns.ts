@@ -5,6 +5,7 @@ import { useRefetch } from '@/contexts/RefetchContext';
 import { useImpersonation } from '@/contexts/ImpersonationContext';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { format } from 'date-fns';
+import { metricsWorkspaceParam } from '@/lib/active-workspace';
 
 export interface Campaign {
   id: string;
@@ -55,10 +56,11 @@ export function useCampaigns(dateRange?: DateRange, connectionIds?: string[]) {
   const { getEffectiveUserId, isImpersonating, target } = useImpersonation();
   const effectiveId = getEffectiveUserId(user?.id);
   const { refetchSignal } = useRefetch();
-  const { activeWorkspaceId } = useWorkspaceContext();
+  const { activeWorkspaceId, aggregateAll } = useWorkspaceContext();
+  const workspaceParam = metricsWorkspaceParam(activeWorkspaceId, aggregateAll);
 
   const fetchCampaigns = async () => {
-    if (!effectiveId || !activeWorkspaceId) {
+    if (!effectiveId || !workspaceParam.enabled) {
       setCampaigns([]);
       setLoading(false);
       return;
@@ -73,7 +75,7 @@ export function useCampaigns(dateRange?: DateRange, connectionIds?: string[]) {
         params.set('from', format(dateRange.start, 'yyyy-MM-dd'));
         params.set('to', format(dateRange.end, 'yyyy-MM-dd'));
       }
-      params.set('workspace_id', activeWorkspaceId);
+      if (workspaceParam.workspaceId) params.set('workspace_id', workspaceParam.workspaceId);
       if (connectionIds && connectionIds.length > 0) params.set('connection_ids', connectionIds.join(','));
       if (isImpersonating && target) {
         params.set('target_user_id', target.userId);
@@ -91,7 +93,7 @@ export function useCampaigns(dateRange?: DateRange, connectionIds?: string[]) {
 
   useEffect(() => {
     fetchCampaigns();
-  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), refetchSignal, activeWorkspaceId, connectionIds?.join(',')]);
+  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), refetchSignal, activeWorkspaceId, aggregateAll, connectionIds?.join(',')]);
 
   const patchStatus = (facebookId: string, newStatus: string) => {
     setCampaigns((prev) =>

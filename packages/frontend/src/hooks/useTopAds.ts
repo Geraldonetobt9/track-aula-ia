@@ -5,6 +5,7 @@ import { useImpersonation } from '@/contexts/ImpersonationContext';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { api } from '@/lib/api';
 import { format } from 'date-fns';
+import { metricsWorkspaceParam } from '@/lib/active-workspace';
 
 export interface TopAd {
   name: string;
@@ -29,10 +30,11 @@ export function useTopAds(dateRange?: DateRange) {
   const { getEffectiveUserId, isImpersonating, target } = useImpersonation();
   const effectiveId = getEffectiveUserId(user?.id);
   const { refetchSignal } = useRefetch();
-  const { activeWorkspaceId } = useWorkspaceContext();
+  const { activeWorkspaceId, aggregateAll } = useWorkspaceContext();
+  const workspaceParam = metricsWorkspaceParam(activeWorkspaceId, aggregateAll);
 
   const fetchTopAds = async () => {
-    if (!effectiveId || !activeWorkspaceId) {
+    if (!effectiveId || !workspaceParam.enabled) {
       setTopAds([]);
       setMetaTopAds([]);
       setLoading(false);
@@ -48,7 +50,7 @@ export function useTopAds(dateRange?: DateRange) {
         params.set('from', format(dateRange.start, 'yyyy-MM-dd'));
         params.set('to', format(dateRange.end, 'yyyy-MM-dd'));
       }
-      params.set('workspace_id', activeWorkspaceId);
+      if (workspaceParam.workspaceId) params.set('workspace_id', workspaceParam.workspaceId);
       if (isImpersonating && target) params.set('target_user_id', target.userId);
 
       const data = await api.get<any[]>(`/metrics/ads?${params}`);
@@ -90,7 +92,7 @@ export function useTopAds(dateRange?: DateRange) {
 
   useEffect(() => {
     fetchTopAds();
-  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), refetchSignal, activeWorkspaceId]);
+  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), refetchSignal, activeWorkspaceId, aggregateAll]);
 
   return { topAds, metaTopAds, loading, error, refetch: fetchTopAds };
 }

@@ -6,6 +6,7 @@ import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { api } from '@/lib/api';
 import { format } from 'date-fns';
 import { DateRange } from '@/components/DateRangeFilter';
+import { metricsWorkspaceParam } from '@/lib/active-workspace';
 
 export interface DashboardMetrics {
   grossRevenue: number;
@@ -75,10 +76,11 @@ export function useDashboardMetrics(
   const { getEffectiveUserId, isImpersonating, target } = useImpersonation();
   const effectiveId = getEffectiveUserId(user?.id);
   const { refetchSignal } = useRefetch();
-  const { activeWorkspaceId } = useWorkspaceContext();
+  const { activeWorkspaceId, aggregateAll } = useWorkspaceContext();
+  const workspaceParam = metricsWorkspaceParam(activeWorkspaceId, aggregateAll);
 
   const fetchData = useCallback(async () => {
-    if (!effectiveId || !activeWorkspaceId) {
+    if (!effectiveId || !workspaceParam.enabled) {
       setData(EMPTY_RESPONSE);
       setLoading(false);
       return;
@@ -96,7 +98,7 @@ export function useDashboardMetrics(
         params.set('from', format(dateRange.from, 'yyyy-MM-dd'));
         params.set('to', format(dateRange.to, 'yyyy-MM-dd'));
       }
-      params.set('workspace_id', activeWorkspaceId);
+      if (workspaceParam.workspaceId) params.set('workspace_id', workspaceParam.workspaceId);
       if (isImpersonating && target) params.set('target_user_id', target.userId);
       if (connectionIds && connectionIds.length > 0) params.set('connection_ids', connectionIds.join(','));
       if (productNames && productNames.length > 0) params.set('product_names', productNames.join(','));
@@ -109,7 +111,7 @@ export function useDashboardMetrics(
     } finally {
       setLoading(false);
     }
-  }, [effectiveId, activeWorkspaceId, dateRange.allTime, format(dateRange.from, 'yyyy-MM-dd'), format(dateRange.to, 'yyyy-MM-dd'), connectionIds?.join(','), productNames?.join(','), isImpersonating, target]);
+  }, [effectiveId, workspaceParam.enabled, workspaceParam.workspaceId, dateRange.allTime, format(dateRange.from, 'yyyy-MM-dd'), format(dateRange.to, 'yyyy-MM-dd'), connectionIds?.join(','), productNames?.join(','), isImpersonating, target]);
 
   useEffect(() => {
     fetchData();

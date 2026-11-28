@@ -5,6 +5,7 @@ import { useImpersonation } from '@/contexts/ImpersonationContext';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { api } from '@/lib/api';
 import { format } from 'date-fns';
+import { metricsWorkspaceParam } from '@/lib/active-workspace';
 
 export interface AdSet {
   id: string;
@@ -52,10 +53,11 @@ export function useAdSets(dateRange?: DateRange, campaignIds?: string[], connect
   const { getEffectiveUserId, isImpersonating, target } = useImpersonation();
   const effectiveId = getEffectiveUserId(user?.id);
   const { refetchSignal } = useRefetch();
-  const { activeWorkspaceId } = useWorkspaceContext();
+  const { activeWorkspaceId, aggregateAll } = useWorkspaceContext();
+  const workspaceParam = metricsWorkspaceParam(activeWorkspaceId, aggregateAll);
 
   const fetchAdSets = async () => {
-    if (!effectiveId || !activeWorkspaceId || !dateRange) {
+    if (!effectiveId || !workspaceParam.enabled || !dateRange) {
       setAdSets([]);
       setLoading(false);
       return;
@@ -68,7 +70,7 @@ export function useAdSets(dateRange?: DateRange, campaignIds?: string[], connect
       const params = new URLSearchParams();
       params.set('from', format(dateRange.start, 'yyyy-MM-dd'));
       params.set('to', format(dateRange.end, 'yyyy-MM-dd'));
-      params.set('workspace_id', activeWorkspaceId);
+      if (workspaceParam.workspaceId) params.set('workspace_id', workspaceParam.workspaceId);
       if (campaignIds && campaignIds.length > 0) params.set('campaign_ids', campaignIds.join(','));
       if (connectionIds && connectionIds.length > 0) params.set('connection_ids', connectionIds.join(','));
       if (isImpersonating && target) params.set('target_user_id', target.userId);
@@ -85,7 +87,7 @@ export function useAdSets(dateRange?: DateRange, campaignIds?: string[], connect
 
   useEffect(() => {
     fetchAdSets();
-  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), campaignIds?.join(','), refetchSignal, activeWorkspaceId, connectionIds?.join(',')]);
+  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), campaignIds?.join(','), refetchSignal, activeWorkspaceId, aggregateAll, connectionIds?.join(',')]);
 
   const patchStatus = (facebookId: string, newStatus: string) => {
     setAdSets((prev) =>

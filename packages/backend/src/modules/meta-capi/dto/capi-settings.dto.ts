@@ -1,4 +1,4 @@
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { TRACKING_PARAMS } from '../meta-capi.service';
 
 export class CapiWorkspaceQueryDto {
@@ -46,4 +46,12 @@ export class UpdateCapiSettingsDto {
   @IsOptional()
   @IsBoolean()
   meta_mirror_browser?: boolean;
+
+  /** Vazio/null apaga. Omitido não muda. Valor do ViewContent em BRL. */
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(99999.99)
+  view_content_value?: number | null;
 }

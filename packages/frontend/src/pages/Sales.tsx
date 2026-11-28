@@ -28,7 +28,7 @@ import { ImportSalesModal } from '@/components/sales/ImportSalesModal';
 const PAGE_SIZE = 25;
 
 export default function Sales() {
-  const { activeWorkspaceId, workspaces } = useWorkspaceContext();
+  const { activeWorkspaceId, workspaces, workspacesReady, workspacesError } = useWorkspaceContext();
   const hasWorkspace = workspaces.length > 0 && !!activeWorkspaceId;
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 300);
@@ -162,6 +162,22 @@ export default function Sales() {
 
   const campaignsList = campaigns.map((c) => ({ id: c.id, name: c.name }));
 
+  if (!workspacesReady) {
+    return (
+      <DashboardLayout>
+        <p className="py-16 text-center text-sm text-muted-foreground">Carregando áreas…</p>
+      </DashboardLayout>
+    );
+  }
+
+  if (workspacesError && !hasWorkspace) {
+    return (
+      <DashboardLayout>
+        <p className="py-16 text-center text-sm text-muted-foreground">Não foi possível carregar as áreas. Atualize a página.</p>
+      </DashboardLayout>
+    );
+  }
+
   if (!hasWorkspace) {
     return (
       <DashboardLayout>
@@ -176,7 +192,7 @@ export default function Sales() {
                 <Layers className="h-7 w-7 text-accent-readable" />
               </div>
               <h2 className="text-lg font-semibold text-foreground mb-1">Nenhuma área criada</h2>
-              <p className="text-sm text-muted-foreground/70 max-w-sm">Crie uma área no Dashboard para começar.</p>
+              <p className="text-sm text-muted-foreground/70 max-w-sm">Use Nova área no menu à esquerda para criar a primeira.</p>
             </CardContent>
           </Card>
         </div>

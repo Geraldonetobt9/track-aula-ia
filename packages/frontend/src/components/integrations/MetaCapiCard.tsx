@@ -20,19 +20,23 @@ export function MetaCapiCard() {
   const [pixel, setPixel] = useState('');
   const [token, setToken] = useState('');
   const [testCode, setTestCode] = useState('');
+  const [viewValue, setViewValue] = useState('');
 
   useEffect(() => {
     setPixel(settings?.meta_pixel_id ?? '');
     setTestCode(settings?.meta_test_event_code ?? '');
-  }, [settings?.meta_pixel_id, settings?.meta_test_event_code]);
+    setViewValue(settings?.view_content_value != null ? String(settings.view_content_value) : '');
+  }, [settings?.meta_pixel_id, settings?.meta_test_event_code, settings?.view_content_value]);
 
   if (!settings) return null;
 
   const salvar = async () => {
     try {
+      const parsed = viewValue.trim() ? Number(viewValue.trim().replace(',', '.')) : null;
       await save({
         meta_pixel_id: pixel.trim(),
         meta_test_event_code: testCode.trim(),
+        view_content_value: parsed,
         // Campo vazio mantém o token salvo; só troca quando algo é digitado.
         ...(token.trim() ? { meta_capi_token: token.trim() } : {}),
       });
@@ -51,9 +55,11 @@ export function MetaCapiCard() {
     }
   };
 
+  const savedView = settings.view_content_value != null ? String(settings.view_content_value) : '';
   const changed =
     pixel.trim() !== (settings.meta_pixel_id ?? '') ||
     testCode.trim() !== (settings.meta_test_event_code ?? '') ||
+    viewValue.trim() !== savedView ||
     !!token.trim();
 
   return (
@@ -105,6 +111,16 @@ export function MetaCapiCard() {
             <Label htmlFor="capi-test" className="text-xs">Código de teste (opcional)</Label>
             <Input id="capi-test" placeholder="TEST12345" value={testCode} onChange={(e) => setTestCode(e.target.value)} />
           </div>
+          <div className="space-y-1">
+            <Label htmlFor="capi-vc" className="text-xs">Valor do ViewContent (R$, opcional)</Label>
+            <Input
+              id="capi-vc"
+              inputMode="decimal"
+              placeholder="vazio = sem valor"
+              value={viewValue}
+              onChange={(e) => setViewValue(e.target.value)}
+            />
+          </div>
           <div className="flex items-end gap-2">
             <Button onClick={salvar} disabled={saving || !changed}>Salvar</Button>
             {settings.has_capi_token && (
@@ -121,9 +137,10 @@ export function MetaCapiCard() {
         <div className="space-y-0.5 rounded-lg border border-foreground/5 bg-foreground/[0.02] px-3 py-3">
           <p className="text-sm text-foreground">Pixel do Meta na página</p>
           <p className="text-xs text-muted-foreground">
-            Com o ID do pixel salvo, o snippet carrega o pixel sozinho e dispara PageView e InitiateCheckout no navegador
-            com o mesmo ID de evento da API de Conversões — o Meta deduplica pelo ID e conta uma vez. Não cole o código
-            do pixel na página: se ele já estiver lá, tire, senão o PageView da página conta duas vezes.
+            Com o ID do pixel salvo, o snippet carrega o pixel e dispara PageView e InitiateCheckout no navegador
+            com o mesmo ID de evento da API de Conversões. Se a página já iniciou esse mesmo pixel, o snippet não
+            manda outro PageView. O ViewContent (rolagem ou 15 segundos) só leva valor quando o campo acima está
+            preenchido — Espaço de Volta usa 37. Também dá para pôr data-vc-value="37" na tag do script.
           </p>
         </div>
       </CardContent>

@@ -1,10 +1,7 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
 import { usePlanUsage } from '@/hooks/usePlanUsage';
-import { api } from '@/lib/api';
-import { cn } from '@/lib/utils';
 import {
   Select,
   SelectContent,
@@ -24,7 +21,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Layers, Plus, X, Trash2, Pencil, Check, Lock } from 'lucide-react';
+import { Layers, Plus, X, Trash2, Pencil, Check } from 'lucide-react';
 
 interface WorkspaceSwitcherProps {
   collapsed?: boolean;
@@ -32,16 +29,18 @@ interface WorkspaceSwitcherProps {
   variant?: 'sidebar' | 'inline';
 }
 
+const ALL_AREAS = '__all__';
+
 export function WorkspaceSwitcher({ collapsed, variant = 'sidebar' }: WorkspaceSwitcherProps) {
-  const { activeWorkspaceId, workspaces, setActiveWorkspace } = useWorkspaceContext();
+  const {
+    activeWorkspaceId,
+    workspaces,
+    aggregateAll,
+    setActiveWorkspace,
+    setAggregateAll,
+  } = useWorkspaceContext();
   const { createWorkspace, updateWorkspace, deleteWorkspace } = useWorkspaces();
   const { canCreate: canCreateWorkspace, isAtLimit, usage } = usePlanUsage();
-
-  const { data: archivedWorkspaces = [] } = useQuery<{ id: string; name: string; archived_at: string }[]>({
-    queryKey: ['workspaces-archived'],
-    queryFn: () => api.get('/workspaces/archived'),
-    staleTime: 60_000,
-  });
 
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('');
@@ -86,6 +85,14 @@ export function WorkspaceSwitcher({ collapsed, variant = 'sidebar' }: WorkspaceS
   };
 
   const activeWorkspaceName = workspaces.find(w => w.id === activeWorkspaceId)?.name || '';
+
+  const pickArea = (value: string) => {
+    if (value === ALL_AREAS) {
+      setAggregateAll(true);
+      return;
+    }
+    setActiveWorkspace(value);
+  };
 
   const startEditing = () => {
     setEditName(activeWorkspaceName);
@@ -142,11 +149,12 @@ export function WorkspaceSwitcher({ collapsed, variant = 'sidebar' }: WorkspaceS
         ) : (
           <>
             {workspaces.length > 0 ? (
-              <Select value={activeWorkspaceId || ''} onValueChange={setActiveWorkspace}>
-                <SelectTrigger className="h-9 w-[180px] text-xs bg-foreground/[0.03] border-foreground/10 text-muted-foreground">
+              <Select value={aggregateAll ? ALL_AREAS : (activeWorkspaceId || '')} onValueChange={pickArea}>
+                <SelectTrigger className="h-9 w-[200px] text-xs bg-foreground/[0.03] border-foreground/10 text-muted-foreground">
                   <SelectValue placeholder="Selecionar área" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={ALL_AREAS} className="text-xs">Todas as áreas</SelectItem>
                   {workspaces.map((ws) => (
                     <SelectItem key={ws.id} value={ws.id} className="text-xs">
                       {ws.name}
@@ -254,11 +262,12 @@ export function WorkspaceSwitcher({ collapsed, variant = 'sidebar' }: WorkspaceS
       </p>
 
       {workspaces.length > 0 ? (
-        <Select value={activeWorkspaceId || ''} onValueChange={setActiveWorkspace}>
+        <Select value={aggregateAll ? ALL_AREAS : (activeWorkspaceId || '')} onValueChange={pickArea}>
           <SelectTrigger className="h-8 text-xs bg-foreground/[0.03] border-foreground/10 text-muted-foreground">
             <SelectValue placeholder="Selecionar área" />
           </SelectTrigger>
           <SelectContent>
+            <SelectItem value={ALL_AREAS} className="text-xs">Todas as áreas</SelectItem>
             {workspaces.map((ws) => (
               <SelectItem key={ws.id} value={ws.id} className="text-xs">
                 {ws.name}
@@ -311,22 +320,10 @@ export function WorkspaceSwitcher({ collapsed, variant = 'sidebar' }: WorkspaceS
         </Button>
       )}
 
-      {archivedWorkspaces.length > 0 && (
-        <div className="mt-2 pt-2 border-t border-foreground/5">
-          <p className="mb-1 px-1 text-[10px] uppercase tracking-wider text-muted-foreground/30 font-medium">
-            Arquivados
-          </p>
-          {archivedWorkspaces.map((ws) => (
-            <div
-              key={ws.id}
-              className="flex items-center gap-1.5 px-1 py-1 text-[10px] text-muted-foreground/40 cursor-not-allowed opacity-60"
-              title="Workspace arquivado por downgrade. Faça upgrade para reativar."
-            >
-              <Lock className="h-2.5 w-2.5 shrink-0" />
-              <span className="truncate">{ws.name}</span>
-            </div>
-          ))}
-        </div>
+      {aggregateAll && activeWorkspaceName && (
+        <p className="mt-1.5 px-1 text-[10px] leading-snug text-muted-foreground/50">
+          Totais no Dashboard e em Campanhas. Vendas, eventos e jornada continuam em {activeWorkspaceName}.
+        </p>
       )}
     </div>
   );

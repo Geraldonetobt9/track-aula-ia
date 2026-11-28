@@ -32,6 +32,7 @@ import { SyncButton } from '@/components/SyncButton';
 import { DateRangeFilter, DateRange, getDefaultDateRange, getPresetFromRange } from '@/components/DateRangeFilter';
 import { AdAccountFilter } from '@/components/AdAccountFilter';
 import { ProductFilter } from '@/components/ProductFilter';
+import { WorkspaceSwitcher } from '@/components/WorkspaceSwitcher';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { Layers } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -290,7 +291,7 @@ function serializeDateRangeToParams(dateRange: DateRange): Record<string, string
 export default function Dashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
-  const { activeWorkspaceId, workspaces } = useWorkspaceContext();
+  const { activeWorkspaceId, workspaces, workspacesReady, workspacesError, aggregateAll } = useWorkspaceContext();
   const chart = useChartColors();
   const { isHidden: isPrivacyHidden, toggle: togglePrivacy } = usePrivacyMode();
 
@@ -310,8 +311,9 @@ export default function Dashboard() {
   // Sync URL when date range changes
   useEffect(() => {
     const params = serializeDateRangeToParams(dateRange);
+    if (aggregateAll) params.areas = 'all';
     setSearchParams(params, { replace: true });
-  }, [dateRange, setSearchParams]);
+  }, [dateRange, aggregateAll, setSearchParams]);
 
   const {
     metrics,
@@ -335,8 +337,13 @@ export default function Dashboard() {
   return (
     <DashboardLayout>
       <div className="space-y-6 animate-sentinel-in">
-        {/* Workspace Switcher */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col gap-1">
+          <WorkspaceSwitcher variant="inline" />
+          {aggregateAll && (
+            <p className="text-[11px] text-muted-foreground/60">
+              Totais de todas as áreas. O filtro de produtos, ao lado do período, continua valendo só para o faturamento.
+            </p>
+          )}
         </div>
 
         {/* Header */}
@@ -344,7 +351,7 @@ export default function Dashboard() {
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-xl font-semibold text-foreground">Bem vindo, {user?.name?.split(' ')[0] || 'Usuário'}</h1>
-              {!hasData && !loading && (
+              {workspacesReady && !hasData && !loading && (
                 <Badge variant="outline" className="text-muted-foreground border-foreground/10 text-xs">
                   <Database className="mr-1 h-3 w-3" />
                   Sem dados
@@ -383,8 +390,15 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Empty state: no workspace */}
-        {!hasWorkspace && !loading ? (
+        {!workspacesReady ? (
+          <p className="py-16 text-center text-sm text-muted-foreground">Carregando áreas…</p>
+        ) : workspacesError && !hasWorkspace ? (
+          <Card className="border-dashed border-foreground/10">
+            <CardContent className="py-16 text-center text-sm text-muted-foreground">
+              Não foi possível carregar as áreas. Atualize a página.
+            </CardContent>
+          </Card>
+        ) : !hasWorkspace ? (
           <Card className="border-dashed border-foreground/10">
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">

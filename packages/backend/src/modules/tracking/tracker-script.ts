@@ -15,12 +15,12 @@
  *     cada evento) identifica a visita; _stl_utm guarda as UTMs da chegada.
  *   - _fbp e _fbc: lê os do pixel do Meta, ou cria no mesmo formato quando não
  *     existem (fbc a partir do fbclid da URL).
- *   - O indexador stl_<sessão> vai no parâmetro da plataforma (sck, src, xcod,
- *     trk ou utm_term): na URL da página, nos links e nos formulários de
- *     checkout. A plataforma o devolve no webhook, e é ele que liga a compra à
- *     visita — o papel do Stape Store nos containers do sGTM. No link do
- *     checkout ele sempre vence um valor que já estava lá: sem ele a venda não
- *     casa com a visita.
+ *   - O indexador vai no parâmetro da plataforma (sck, src, xcod, trk ou
+ *     utm_term): na URL da página, nos links e nos formulários de checkout.
+ *     O formato novo é stl + base62 do uuid (25 caracteres, sem underline),
+ *     porque o sck da Hotmart aceita no máximo 30 e não aceita "_". O formato
+ *     antigo stl_<uuid> continua casando com a visita. No link do checkout
+ *     ele sempre vence um valor que já estava lá.
  *   - Todos os parâmetros da URL de chegada (_stl_qs, 7 dias) seguem para o
  *     checkout, não só as UTMs. Links que aparecem depois do carregamento (o
  *     botão que o VTurb solta no meio do vídeo) são decorados por um
@@ -126,7 +126,7 @@ const SOURCE = `(function (w, d) {
     var out = {}, found = false, i, v;
     for (i = 0; i < PARAMS.length; i++) {
       v = urlParam(location.search, PARAMS[i]);
-      if (v && v.indexOf('stl_') !== 0) { out[PARAMS[i]] = v; found = true; }
+      if (v && !ours(v)) { out[PARAMS[i]] = v; found = true; }
     }
     if (found) {
       setCookie('_stl_utm', JSON.stringify(out), UTM_TTL);
@@ -139,7 +139,7 @@ const SOURCE = `(function (w, d) {
     var pairs = location.search.replace(/^\\?/, '').split('&'), keep = [], i, k;
     for (i = 0; i < pairs.length; i++) {
       k = pairs[i].split('=')[0];
-      if (k && pairs[i].indexOf('=stl_') < 0) keep.push(pairs[i]);
+      if (k && !ours(urlParam('?' + pairs[i], k))) keep.push(pairs[i]);
     }
     if (keep.length) {
       var qs = keep.join('&').slice(0, 1500);
@@ -215,12 +215,39 @@ const SOURCE = `(function (w, d) {
     send(JSON.stringify(body));
   }
 
+  // Hotmart: sck até 30 caracteres, sem underline. stl + base62(uuid) = 25.
+  function ref(id) {
+    var hex = id.replace(/-/g, ''), A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+    var dgs = [0], i, j, c, v;
+    for (i = 0; i < hex.length; i++) {
+      c = parseInt(hex.charAt(i), 16);
+      for (j = 0; j < dgs.length; j++) { v = dgs[j] * 16 + c; dgs[j] = v % 62; c = (v / 62) | 0; }
+      while (c) { dgs.push(c % 62); c = (c / 62) | 0; }
+    }
+    var out = '';
+    for (i = dgs.length - 1; i >= 0; i--) out += A.charAt(dgs[i]);
+    while (out.length < 22) out = '0' + out;
+    return 'stl' + out;
+  }
+  function ours(v) {
+    var i, c;
+    if (!v) return false;
+    if (v.indexOf('stl_') === 0) return true;
+    if (v.length !== 25 || v.slice(0, 3) !== 'stl') return false;
+    for (i = 3; i < 25; i++) {
+      c = v.charCodeAt(i);
+      if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))) return false;
+    }
+    return true;
+  }
+
   function setParam(href, value, force) {
-    var hash = '', h = href.indexOf('#'), re = new RegExp('([?&])' + PARAM + '=([^&#]*)'), m;
+    var hash = '', h = href.indexOf('#'), re = new RegExp('([?&])' + PARAM + '=([^&#]*)'), m, cur;
     if (h >= 0) { hash = href.slice(h); href = href.slice(0, h); }
     m = href.match(re);
     if (m) {
-      if (force || m[2].indexOf('stl_') === 0) href = href.replace(re, '$1' + PARAM + '=' + value);
+      try { cur = decodeURIComponent(m[2]); } catch (e) { cur = m[2]; }
+      if (force || ours(cur)) href = href.replace(re, '$1' + PARAM + '=' + value);
     } else {
       href += (href.indexOf('?') >= 0 ? '&' : '?') + PARAM + '=' + value;
     }
@@ -229,7 +256,7 @@ const SOURCE = `(function (w, d) {
 
   function markPage() {
     if (!w.history || !history.replaceState) return;
-    var next = setParam(location.href, 'stl_' + sid, PARAM === 'utm_term');
+    var next = setParam(location.href, ref(sid), PARAM === 'utm_term');
     if (next !== location.href) {
       try { history.replaceState(history.state, '', next); } catch (e) {}
     }
@@ -266,6 +293,26 @@ const SOURCE = `(function (w, d) {
   }
 
   var pixelOn = false;
+  // A página que já tem o pixel da área (snippet do Meta com init) já disparou
+  // o PageView. Iniciar de novo e disparar outro PageView conta a visita duas
+  // vezes. ViewContent e InitiateCheckout continuam neste pixel.
+  function pixelSeen(id) {
+    var q, i, a, st, px;
+    if (!id || typeof w.fbq !== 'function') return false;
+    try {
+      st = w.fbq.getState && w.fbq.getState();
+      px = st && st.pixels;
+      if (px) for (i = 0; i < px.length; i++) if (String(px[i].id) === String(id)) return true;
+    } catch (e) {}
+    q = w.fbq.queue;
+    if (q) for (i = 0; i < q.length; i++) {
+      a = q[i];
+      if (!a) continue;
+      if (a[0] === 'init' && String(a[1]) === String(id)) return true;
+      if (a[0] === 'trackSingle' && String(a[1]) === String(id) && a[2] === 'PageView') return true;
+    }
+    return false;
+  }
   function loadPixel() {
     if (pixelOn) return;
     pixelOn = true;
@@ -279,7 +326,9 @@ const SOURCE = `(function (w, d) {
       if (first && first.parentNode) first.parentNode.insertBefore(s, first);
       else (d.head || d.documentElement).appendChild(s);
     }
-    try { w.fbq('init', PIXEL, { external_id: vid }); } catch (e) {}
+    if (!pixelSeen(PIXEL)) {
+      try { w.fbq('init', PIXEL, { external_id: vid }); } catch (e) {}
+    }
   }
 
   function mirror(name, id, data, custom) {
@@ -292,7 +341,14 @@ const SOURCE = `(function (w, d) {
 
   // Engajamento: ViewContent (~30% de rolagem ou 15 s) e Scroll75, 1x por
   // sessão, no navegador e na CAPI com o mesmo event_id (o Meta deduplica).
-  var VC_VALUE = 27, VC_CURRENCY = 'BRL', engaged = false;
+  var VC_VALUE = __VC__, VC_CURRENCY = 'BRL', engaged = false;
+  try {
+    var vcTag = d.currentScript, vcRaw = vcTag && vcTag.getAttribute && vcTag.getAttribute('data-vc-value');
+    if (vcRaw) {
+      var vcNum = Number(vcRaw);
+      VC_VALUE = vcNum > 0 && vcNum < 100000 ? vcNum : null;
+    }
+  } catch (e) {}
 
   function once(key) {
     try {
@@ -303,9 +359,9 @@ const SOURCE = `(function (w, d) {
   }
 
   function engagement(name, custom) {
-    var id = uuid(), data = custom ? {} : { value: VC_VALUE, currency: VC_CURRENCY };
-    enqueue(event('custom', { name: name, event_id: id, props: custom ? null : data }));
-    mirror(name, id, data, custom);
+    var id = uuid(), data = !custom && VC_VALUE != null ? { value: VC_VALUE, currency: VC_CURRENCY } : null;
+    enqueue(event('custom', { name: name, event_id: id, props: data }));
+    mirror(name, id, data || {}, custom);
   }
 
   function watchEngagement() {
@@ -360,7 +416,7 @@ const SOURCE = `(function (w, d) {
 
   function decorateUrl(href) {
     var add = [], pairs = arrival ? arrival.split('&') : [], i, k, xc = utmXcod();
-    href = setParam(href, 'stl_' + sid, true);
+    href = setParam(href, ref(sid), true);
     if (xc && !hasKey(href, 'xcod')) add.push('xcod=' + encodeURIComponent(xc));
     for (i = 0; i < pairs.length; i++) {
       k = pairs[i].split('=')[0];
@@ -450,7 +506,7 @@ const SOURCE = `(function (w, d) {
       input.name = PARAM;
       f.appendChild(input);
     }
-    if (!input.value || input.value.indexOf('stl_') === 0 || PARAM === 'utm_term') input.value = 'stl_' + sid;
+    if (!input.value || ours(input.value) || PARAM === 'utm_term') input.value = ref(sid);
     var xc = utmXcod();
     if (xc && !(f.querySelector && f.querySelector('input[name="xcod"]'))) {
       input = d.createElement('input');
@@ -477,12 +533,14 @@ const SOURCE = `(function (w, d) {
   }
 
   function pageview() {
-    var ref = abRef !== null ? (abRef || null) : (d.referrer || null);
-    var id = uuid(), pv = event('pageview', { referrer: ref, event_id: id }), i;
+    var refer = abRef !== null ? (abRef || null) : (d.referrer || null);
+    var id = uuid(), skipPv = PIXEL && pixelSeen(PIXEL);
+    var pv = event('pageview', skipPv ? { referrer: refer } : { referrer: refer, event_id: id }), i;
     abReveal();
     for (i = 0; i < PARAMS.length; i++) if (utm[PARAMS[i]]) pv[PARAMS[i]] = utm[PARAMS[i]];
     enqueue(pv, true);
-    mirror('PageView', id);
+    if (skipPv) loadPixel();
+    else mirror('PageView', id);
     ready = true;
     try { watchEngagement(); } catch (e) {}
     decorateAll();
@@ -580,7 +638,7 @@ const AB_SOURCE = `  var AB = __AB__, abCookies = getCookie('_stl_vid') === vid,
     if (h >= 0) { hash = u.slice(h); u = u.slice(0, h); }
     for (i = 0; i < pairs.length; i++) {
       k = pairs[i].split('=')[0];
-      if (k && pairs[i].indexOf('=stl_') < 0 && !hasKey(u, k)) add.push(pairs[i]);
+      if (k && !ours(urlParam('?' + pairs[i], k)) && !hasKey(u, k)) add.push(pairs[i]);
     }
     if (add.length) u += (u.indexOf('?') >= 0 ? '&' : '?') + add.join('&');
     return u + (hash || location.hash || '');
@@ -668,6 +726,11 @@ export interface TrackerOptions {
   pixelId?: string | null;
   /** Hotmart: manda as UTMs da chegada no xcod, que é o que ela devolve no webhook. */
   xcodUtm?: boolean;
+  /**
+   * Valor do ViewContent, em BRL. Null ou ausente: o evento sai sem value.
+   * data-vc-value no script tag ganha deste número.
+   */
+  viewContentValue?: number | null;
   /** Testes A/B rodando na área. */
   abTests?: TrackerAbTest[];
 }
@@ -722,6 +785,11 @@ export function buildTrackerScript(
 ): string {
   const param = SAFE_PARAM.test(options.param) ? options.param : 'sck';
   const pixel = options.pixelId && SAFE_PIXEL.test(options.pixelId) ? options.pixelId : null;
+  const rawVc = options.viewContentValue;
+  const viewContentValue =
+    typeof rawVc === 'number' && Number.isFinite(rawVc) && rawVc > 0 && rawVc < 100000
+      ? Math.round(rawVc * 100) / 100
+      : null;
   const abTests = safeAbTests(options.abTests);
   // O bloco A/B entra por último: as URLs das variantes vêm do usuário, e
   // nenhuma substituição seguinte pode encostar nelas.
@@ -731,6 +799,7 @@ export function buildTrackerScript(
     .replace('__PARAM__', () => JSON.stringify(param))
     .replace('__PIXEL__', () => JSON.stringify(pixel))
     .replace('__XCOD_UTM__', () => JSON.stringify(!!options.xcodUtm))
+    .replace('__VC__', () => JSON.stringify(viewContentValue))
     .replace('__AB_BLOCK__', () => ab);
 }
 

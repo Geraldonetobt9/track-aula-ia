@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Logo } from '@/components/Logo';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { WorkspaceSwitcher } from '@/components/WorkspaceSwitcher';
 
 const navItems = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -68,6 +69,7 @@ export function Sidebar({ onNavClick, onCollapsedChange }: { onNavClick?: () => 
           </Button>
         </div>
 
+        <WorkspaceSwitcher collapsed={collapsed} />
 
         {/* Navigation */}
         <nav className="flex-1 space-y-1 p-3 pt-4">

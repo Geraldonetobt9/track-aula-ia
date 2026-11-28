@@ -2,6 +2,12 @@ import { Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs
 import { SupabaseService } from '../../shared/services/supabase.service';
 import { toExclusiveEndDate, toStartOfDayUTC } from '../../shared/helpers/date-range';
 import { AdSpendSyncService, type AdSpendName } from '../facebook/ad-spend-sync.service';
+import {
+  campaignInScope,
+  loadWorkspacePrefixes,
+  spendScopeForWorkspace,
+  type SpendScope,
+} from '../../shared/campaign-prefix';
 import type { RangeQuery } from './tracking.service';
 import {
   type AdIdentity,
@@ -221,25 +227,112 @@ export class JourneyService {
     }
   }
 
+  /** Gasto gravado nesta área. É o caminho de hoje, quando não há prefixo. */
+  private async loadWorkspaceSpend(workspaceId: string, fromDate: string, toDate: string): Promise<SpendSlice[]> {
+    const { data, error } = await this.supabase
+      .getClient()
+      .from('daily_ad_spend')
+      .select('facebook_ad_id, spend, conversions, impressions')
+      .eq('workspace_id', workspaceId)
+      .gte('date', fromDate)
+      .lte('date', toDate)
+      .not('facebook_ad_id', 'is', null)
+      .limit(20000);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((row: any) => ({
+      facebookAdId: row.facebook_ad_id,
+      spend: num(row.spend),
+      conversions: num(row.conversions),
+      impressions: num(row.impressions),
+    }));
+  }
+
+  /**
+   * A conta é da outra área. Lê o gasto de lá e fica só com as campanhas
+   * desta, sem regravar nem apagar a linha da área dona da conta.
+   */
+  private async loadScopedSpend(
+    userId: string,
+    workspaceId: string,
+    scope: SpendScope,
+    fromDate: string,
+    toDate: string,
+  ): Promise<SpendSlice[]> {
+    const client = this.supabase.getClient();
+    const { data: connections, error: connErr } = await client
+      .from('facebook_connections')
+      .select('workspace_id')
+      .eq('user_id', userId)
+      .eq('is_active', true)
+      .eq('is_valid', true);
+    if (connErr) throw new Error(connErr.message);
+
+    const sourceIds = [...new Set(
+      (connections ?? [])
+        .map((row: { workspace_id: string | null }) => row.workspace_id)
+        .filter((id: string | null): id is string => !!id),
+    )];
+    const ids = sourceIds.length ? sourceIds : [workspaceId];
+
+    const [{ data, error }, camps] = await Promise.all([
+      client
+        .from('daily_ad_spend')
+        .select('facebook_ad_id, facebook_campaign_id, date, spend, conversions, impressions')
+        .in('workspace_id', ids)
+        .gte('date', fromDate)
+        .lte('date', toDate)
+        .not('facebook_ad_id', 'is', null)
+        .limit(20000),
+      client.from('campaigns').select('facebook_campaign_id, name').eq('user_id', userId).limit(2000),
+    ]);
+    if (error) throw new Error(error.message);
+    if (camps.error) throw new Error(camps.error.message);
+
+    const nameByCampaign = new Map<string, string>();
+    for (const campaign of camps.data ?? []) {
+      if (campaign.facebook_campaign_id && campaign.name) {
+        nameByCampaign.set(campaign.facebook_campaign_id, campaign.name);
+      }
+    }
+
+    const slices: SpendSlice[] = [];
+    const seen = new Set<string>();
+    for (const row of data ?? []) {
+      const dayKey = `${row.facebook_ad_id}|${row.date ?? ''}`;
+      if (seen.has(dayKey)) continue;
+      seen.add(dayKey);
+      const campaignName = row.facebook_campaign_id
+        ? nameByCampaign.get(row.facebook_campaign_id) ?? null
+        : null;
+      if (!campaignInScope(campaignName, scope)) continue;
+      slices.push({
+        facebookAdId: row.facebook_ad_id,
+        spend: num(row.spend),
+        conversions: num(row.conversions),
+        impressions: num(row.impressions),
+        campaignName,
+      });
+    }
+    return slices;
+  }
+
   /** Por criativo: último clique, contribuição, Meta, gasto e ROI. */
   async getOverview(userId: string, workspaceId: string, range: RangeQuery) {
     await this.assertOwner(userId, workspaceId);
     const { from, to, fromDate, toDate } = this.range(range);
     const metaNames = await this.refreshSpend(userId, workspaceId, fromDate, toDate);
     const client = this.supabase.getClient();
-    const [{ sales, sessions }, catalog, spendResult] = await Promise.all([
+    const loadedPrefixes = await loadWorkspacePrefixes(client, userId);
+    const scope = loadedPrefixes
+      ? spendScopeForWorkspace(loadedPrefixes, workspaceId)
+      : ({ kind: 'legacy' } as const);
+    const [{ sales, sessions }, catalog, spendSlices] = await Promise.all([
       this.loadSales(workspaceId, from, to),
       this.loadAdCatalog(workspaceId),
-      client
-        .from('daily_ad_spend')
-        .select('facebook_ad_id, spend, conversions, impressions')
-        .eq('workspace_id', workspaceId)
-        .gte('date', fromDate)
-        .lte('date', toDate)
-        .not('facebook_ad_id', 'is', null)
-        .limit(20000),
+      scope.kind === 'legacy'
+        ? this.loadWorkspaceSpend(workspaceId, fromDate, toDate)
+        : this.loadScopedSpend(userId, workspaceId, scope, fromDate, toDate),
     ]);
-    if (spendResult.error) throw new Error(spendResult.error.message);
 
     const journeys = buildPurchaseJourneys(
       sales.map((s) => this.toLine(s)),
@@ -293,12 +386,7 @@ export class JourneyService {
       }
     }
 
-    const spend: SpendSlice[] = (spendResult.data ?? []).map((d: any) => ({
-      facebookAdId: d.facebook_ad_id,
-      spend: num(d.spend),
-      conversions: num(d.conversions),
-      impressions: num(d.impressions),
-    }));
+    const spend: SpendSlice[] = spendSlices;
 
     const creatives = finalizeCreatives(partials.values(), spend, [...catalog, ...metaNames])
       .map((r) => ({

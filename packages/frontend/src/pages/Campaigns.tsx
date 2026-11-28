@@ -64,8 +64,9 @@ function toMergedAds(list: any[]): MergedAdRow[] {
 }
 
 export default function Campaigns() {
-  const { activeWorkspaceId, workspaces } = useWorkspaceContext();
+  const { activeWorkspaceId, workspaces, workspacesReady, workspacesError, aggregateAll } = useWorkspaceContext();
   const hasWorkspace = workspaces.length > 0 && !!activeWorkspaceId;
+  const sharesAdAccount = !!(workspaces.find((workspace) => workspace.id === activeWorkspaceId)?.campaign_prefixes || '').trim();
   const navigate = useNavigate();
   const { isConfigured: hasFacebookConnection, loading: fbLoading } = useFacebookConnection();
   const { isHidden: isPrivacyHidden, toggle: togglePrivacy } = usePrivacyMode();
@@ -244,6 +245,22 @@ export default function Campaigns() {
       ? `Anuncios para ${selectedCampaignIds.size} Campanha${selectedCampaignIds.size > 1 ? 's' : ''}`
       : 'Anuncios';
 
+  if (!workspacesReady) {
+    return (
+      <DashboardLayout>
+        <p className="py-16 text-center text-sm text-muted-foreground">Carregando áreas…</p>
+      </DashboardLayout>
+    );
+  }
+
+  if (workspacesError && !hasWorkspace) {
+    return (
+      <DashboardLayout>
+        <p className="py-16 text-center text-sm text-muted-foreground">Não foi possível carregar as áreas. Atualize a página.</p>
+      </DashboardLayout>
+    );
+  }
+
   if (!hasWorkspace) {
     return (
       <DashboardLayout>
@@ -258,7 +275,7 @@ export default function Campaigns() {
                 <Layers className="h-7 w-7 text-accent-readable" />
               </div>
               <h2 className="text-lg font-semibold text-foreground mb-1">Nenhuma area criada</h2>
-              <p className="text-sm text-muted-foreground/70 max-w-sm">Crie uma area no Dashboard para comecar.</p>
+              <p className="text-sm text-muted-foreground/70 max-w-sm">Use Nova área no menu à esquerda para criar a primeira.</p>
             </CardContent>
           </Card>
         </div>
@@ -266,7 +283,7 @@ export default function Campaigns() {
     );
   }
 
-  if (!fbLoading && !hasFacebookConnection) {
+  if (!fbLoading && !hasFacebookConnection && !sharesAdAccount && !aggregateAll) {
     return (
       <DashboardLayout>
         <div className="space-y-6 animate-sentinel-in">

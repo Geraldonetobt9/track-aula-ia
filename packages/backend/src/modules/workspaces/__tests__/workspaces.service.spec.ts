@@ -2,165 +2,106 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
 import { WorkspacesService } from '../workspaces.service';
 import { SupabaseService } from '../../../shared/services/supabase.service';
-import { PlanLimitsService } from '../../plan-limits/plan-limits.service';
 
 describe('WorkspacesService', () => {
-  let service: WorkspacesService;
-  let planLimitsMock: jest.Mocked<Pick<PlanLimitsService, 'assertCanCreateWorkspace' | 'invalidate'>>;
-
   const buildChain = (result: any) => {
     const chain: any = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
-      is: jest.fn().mockReturnThis(),
-      not: jest.fn().mockReturnThis(),
-      order: jest.fn().mockReturnThis(),
+      order: jest.fn().mockResolvedValue(result),
       insert: jest.fn().mockReturnThis(),
+      update: jest.fn().mockReturnThis(),
       single: jest.fn().mockResolvedValue(result),
       maybeSingle: jest.fn().mockResolvedValue(result),
     };
     return chain;
   };
 
-  beforeEach(async () => {
-    planLimitsMock = {
-      assertCanCreateWorkspace: jest.fn().mockResolvedValue(undefined),
-      invalidate: jest.fn().mockResolvedValue(undefined),
-    };
-
-    const supabaseMock = {
-      getClient: jest.fn().mockReturnValue({
-        from: jest.fn().mockReturnValue(buildChain({ data: null, error: null })),
-      }),
-      isAdmin: jest.fn().mockResolvedValue(false),
-    };
-
+  const compile = async (from: jest.Mock) => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         WorkspacesService,
-        { provide: SupabaseService, useValue: supabaseMock },
-        { provide: PlanLimitsService, useValue: planLimitsMock },
+        {
+          provide: SupabaseService,
+          useValue: { getClient: () => ({ from }), isAdmin: jest.fn().mockResolvedValue(false) },
+        },
       ],
     }).compile();
-
-    service = module.get<WorkspacesService>(WorkspacesService);
-  });
+    return module.get(WorkspacesService);
+  };
 
   describe('create', () => {
     it('throws BadRequestException when name is empty', async () => {
+      const service = await compile(jest.fn());
       await expect(service.create('user-1', '')).rejects.toThrow(BadRequestException);
     });
 
-    it('calls assertCanCreateWorkspace before inserting', async () => {
-      const workspace = { id: 'ws-1', user_id: 'user-1', name: 'Test WS' };
+    it('inserts the workspace without touching other rows', async () => {
+      const workspace = { id: 'ws-1', user_id: 'user-1', name: 'Casa Sem Xixi' };
       const chain = buildChain({ data: workspace, error: null });
-      const supabaseMock = {
-        getClient: jest.fn().mockReturnValue({ from: jest.fn().mockReturnValue(chain) }),
-        isAdmin: jest.fn(),
-      };
+      const service = await compile(jest.fn().mockReturnValue(chain));
 
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          WorkspacesService,
-          { provide: SupabaseService, useValue: supabaseMock },
-          { provide: PlanLimitsService, useValue: planLimitsMock },
-        ],
-      }).compile();
-      const svc = module.get<WorkspacesService>(WorkspacesService);
+      const created = await service.create('user-1', 'Casa Sem Xixi');
 
-      const callOrder: string[] = [];
-      planLimitsMock.assertCanCreateWorkspace.mockImplementation(async () => { callOrder.push('assert'); });
-      planLimitsMock.invalidate.mockImplementation(async () => { callOrder.push('invalidate'); });
-
-      await svc.create('user-1', 'Test WS');
-
-      expect(callOrder[0]).toBe('assert');
-      expect(callOrder[1]).toBe('invalidate');
-    });
-
-    it('calls invalidate after successful insert', async () => {
-      const workspace = { id: 'ws-1', user_id: 'user-1', name: 'Test WS' };
-      const chain = buildChain({ data: workspace, error: null });
-      const supabaseMock = {
-        getClient: jest.fn().mockReturnValue({ from: jest.fn().mockReturnValue(chain) }),
-        isAdmin: jest.fn(),
-      };
-
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          WorkspacesService,
-          { provide: SupabaseService, useValue: supabaseMock },
-          { provide: PlanLimitsService, useValue: planLimitsMock },
-        ],
-      }).compile();
-      const svc = module.get<WorkspacesService>(WorkspacesService);
-
-      await svc.create('user-1', 'Test WS');
-      expect(planLimitsMock.invalidate).toHaveBeenCalledWith('user-1');
-    });
-
-    it('does not call invalidate when assertCanCreateWorkspace throws', async () => {
-      planLimitsMock.assertCanCreateWorkspace.mockRejectedValue(new Error('Limit exceeded'));
-
-      await expect(service.create('user-1', 'Test WS')).rejects.toThrow('Limit exceeded');
-      expect(planLimitsMock.invalidate).not.toHaveBeenCalled();
+      expect(created).toEqual(workspace);
+      expect(chain.insert).toHaveBeenCalledWith({ user_id: 'user-1', name: 'Casa Sem Xixi' });
     });
   });
 
   describe('list', () => {
-    it('includes archived_at IS NULL filter', async () => {
-      const isMock = jest.fn().mockReturnThis();
-      const chain: any = {
-        select: jest.fn().mockReturnThis(),
-        eq: jest.fn().mockReturnThis(),
-        is: isMock,
-        order: jest.fn().mockResolvedValue({ data: [], error: null }),
-      };
-      const supabaseMock = {
-        getClient: jest.fn().mockReturnValue({ from: jest.fn().mockReturnValue(chain) }),
-        isAdmin: jest.fn(),
-      };
+    it('returns the areas and does not filter a dropped archived_at column', async () => {
+      const rows = [{ id: 'dab0157a', name: 'Espaço de Volta', campaign_prefixes: null }];
+      const chain = buildChain({ data: rows, error: null });
+      const service = await compile(jest.fn().mockReturnValue(chain));
 
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          WorkspacesService,
-          { provide: SupabaseService, useValue: supabaseMock },
-          { provide: PlanLimitsService, useValue: planLimitsMock },
-        ],
-      }).compile();
-      const svc = module.get<WorkspacesService>(WorkspacesService);
+      await expect(service.list('user-1')).resolves.toEqual(rows);
+      expect(chain.eq).toHaveBeenCalledWith('user_id', 'user-1');
+      expect(chain.is).toBeUndefined();
+    });
 
-      await svc.list('user-1');
-      expect(isMock).toHaveBeenCalledWith('archived_at', null);
+    it('falls back to the old columns when campaign_prefixes does not exist yet', async () => {
+      const missing = {
+        data: null,
+        error: { code: '42703', message: 'column workspaces.campaign_prefixes does not exist' },
+      };
+      const rows = [{ id: 'dab0157a', name: 'Espaço de Volta' }];
+      const first = buildChain(missing);
+      const second = buildChain({ data: rows, error: null });
+      const from = jest.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+      const service = await compile(from);
+
+      await expect(service.list('user-1')).resolves.toEqual([
+        { id: 'dab0157a', name: 'Espaço de Volta', campaign_prefixes: null },
+      ]);
+      expect(first.select).toHaveBeenCalledWith(expect.stringContaining('campaign_prefixes'));
+      expect(second.select).toHaveBeenCalledWith(expect.not.stringContaining('campaign_prefixes'));
     });
   });
 
-  describe('listArchived', () => {
-    it('returns workspaces where archived_at IS NOT NULL', async () => {
-      const archived = [{ id: 'ws-2', archived_at: '2026-04-01T00:00:00Z' }];
-      const chain: any = {
-        select: jest.fn().mockReturnThis(),
-        eq: jest.fn().mockReturnThis(),
-        not: jest.fn().mockReturnThis(),
-        order: jest.fn().mockResolvedValue({ data: archived, error: null }),
-      };
-      const supabaseMock = {
-        getClient: jest.fn().mockReturnValue({ from: jest.fn().mockReturnValue(chain) }),
-        isAdmin: jest.fn(),
-      };
+  describe('updateCampaignPrefixes', () => {
+    it('saves only the prefix column of the area the owner edited', async () => {
+      const owned = buildChain({ data: { id: 'casa' }, error: null });
+      const update = buildChain({ error: null });
+      const from = jest.fn().mockReturnValueOnce(owned).mockReturnValueOnce(update);
+      const service = await compile(from);
 
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          WorkspacesService,
-          { provide: SupabaseService, useValue: supabaseMock },
-          { provide: PlanLimitsService, useValue: planLimitsMock },
-        ],
-      }).compile();
-      const svc = module.get<WorkspacesService>(WorkspacesService);
+      await expect(service.updateCampaignPrefixes('user-1', 'casa', ' csx- ')).resolves.toEqual({
+        success: true,
+        campaign_prefixes: 'csx-',
+      });
+      expect(update.update).toHaveBeenCalledWith({ campaign_prefixes: 'csx-' });
+      expect(update.eq).toHaveBeenCalledWith('id', 'casa');
+      expect(update.eq).toHaveBeenCalledWith('user_id', 'user-1');
+    });
 
-      const result = await svc.listArchived('user-1');
-      expect(result).toEqual(archived);
-      expect(chain.not).toHaveBeenCalledWith('archived_at', 'is', null);
+    it('stores null when the prefix is cleared', async () => {
+      const owned = buildChain({ data: { id: 'casa' }, error: null });
+      const update = buildChain({ error: null });
+      const from = jest.fn().mockReturnValueOnce(owned).mockReturnValueOnce(update);
+      const service = await compile(from);
+
+      await service.updateCampaignPrefixes('user-1', 'casa', '  ');
+      expect(update.update).toHaveBeenCalledWith({ campaign_prefixes: null });
     });
   });
 });

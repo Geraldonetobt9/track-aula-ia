@@ -23,10 +23,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * para chamadas feitas antes de o tracker.js baixar, e carrega o script de
  * forma assíncrona — não trava a renderização da página.
  */
-function buildSnippet(scriptUrl: string, workspaceId: string) {
+function buildSnippet(scriptUrl: string, workspaceId: string, viewContentValue?: number | null) {
+  const vc =
+    typeof viewContentValue === 'number' && viewContentValue > 0
+      ? `js.setAttribute('data-vc-value','${viewContentValue}');`
+      : '';
   return `<script>
 (function(s,e,n,t,i){s[n]=s[n]||function(){(s[n].q=s[n].q||[]).push(arguments)};
-var js=e.createElement('script');js.async=1;js.src=t+'?tid='+i;
+var js=e.createElement('script');js.async=1;js.src=t+'?tid='+i;${vc}
 e.head.appendChild(js)})(window,document,'sentinel','${scriptUrl}','${workspaceId}');
 </script>`;
 }
@@ -91,7 +95,7 @@ export function TrackingSnippetCard({
   const panelOnOwnDomain = !/(^localhost$|^127\.|\.vercel\.app$)/.test(host);
   const trackingDomain = savedDomain ?? (panelOnOwnDomain ? host : null);
   const scriptBase = trackingDomain ? `https://${trackingDomain}/api` : absoluteApiUrl();
-  const snippet = buildSnippet(`${scriptBase}/t/tracker.js`, activeWorkspaceId);
+  const snippet = buildSnippet(`${scriptBase}/t/tracker.js`, activeWorkspaceId, settings?.view_content_value);
   const lastEvent = status?.lastEventAt ? new Date(status.lastEventAt) : null;
   const active = !!lastEvent && Date.now() - lastEvent.getTime() < DAY_MS;
   const rootDomain = trackingDomain?.split('.').slice(1).join('.') || 'seusite.com.br';

@@ -5,6 +5,7 @@ import { PlanLimitsService, SaleDecision } from '../plan-limits/plan-limits.serv
 import { StripeOverageService } from '../stripe/stripe-overage.service';
 import { VisitorMatchingService } from '../tracking/visitor-matching.service';
 import { webhookContext } from '../../shared/helpers/webhook-context';
+import { canonicalTrackingRef, isTrackingToken } from '../../shared/helpers/tracking-ref';
 
 export interface SalesFilters {
   from?: string;
@@ -34,13 +35,15 @@ export class SalesService {
   ) {}
 
   async upsertFromWebhook(sale: Record<string, any>): Promise<Record<string, any>> {
-    // O snippet de rastreio escreve sck=stl_<sessao> no link do checkout.
-    // Alguns processors usam o sck como último recurso para achar o ad_id,
-    // e sem esta limpeza o id da sessão ia parar em sales.ad_id. O marcador
-    // vai para o metadata, que é onde o casamento com a visita o procura —
-    // em alguns processors, o ad_id era o único lugar onde ele chegava.
-    if (typeof sale.ad_id === 'string' && sale.ad_id.startsWith('stl_')) {
-      sale = { ...sale, ad_id: null, metadata: { ...(sale.metadata ?? {}), tracking_ref: sale.ad_id } };
+    // O snippet escreve o indexador no link do checkout (stl_<uuid> antigo ou
+    // stl+base62 novo). Alguns processors usam esse valor como último recurso
+    // para achar o ad_id, e sem esta limpeza ele ia parar em sales.ad_id.
+    if (typeof sale.ad_id === 'string' && isTrackingToken(sale.ad_id)) {
+      sale = {
+        ...sale,
+        ad_id: null,
+        metadata: { ...(sale.metadata ?? {}), tracking_ref: canonicalTrackingRef(sale.ad_id) },
+      };
     }
 
     // O indexador achado no corpo cru do webhook (webhook-context). Cobre as

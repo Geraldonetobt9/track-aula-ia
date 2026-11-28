@@ -5,6 +5,7 @@ import { useImpersonation } from '@/contexts/ImpersonationContext';
 import { useWorkspaceContext } from '@/contexts/WorkspaceContext';
 import { api } from '@/lib/api';
 import { format } from 'date-fns';
+import { metricsWorkspaceParam } from '@/lib/active-workspace';
 
 export interface Ad {
   id: string;
@@ -50,10 +51,11 @@ export function useAds(dateRange?: DateRange, adSetIds?: string[], connectionIds
   const { getEffectiveUserId, isImpersonating, target } = useImpersonation();
   const effectiveId = getEffectiveUserId(user?.id);
   const { refetchSignal } = useRefetch();
-  const { activeWorkspaceId } = useWorkspaceContext();
+  const { activeWorkspaceId, aggregateAll } = useWorkspaceContext();
+  const workspaceParam = metricsWorkspaceParam(activeWorkspaceId, aggregateAll);
 
   const fetchAds = async () => {
-    if (!effectiveId || !activeWorkspaceId || !dateRange) {
+    if (!effectiveId || !workspaceParam.enabled || !dateRange) {
       setAds([]);
       setLoading(false);
       return;
@@ -66,7 +68,7 @@ export function useAds(dateRange?: DateRange, adSetIds?: string[], connectionIds
       const params = new URLSearchParams();
       params.set('from', format(dateRange.start, 'yyyy-MM-dd'));
       params.set('to', format(dateRange.end, 'yyyy-MM-dd'));
-      params.set('workspace_id', activeWorkspaceId);
+      if (workspaceParam.workspaceId) params.set('workspace_id', workspaceParam.workspaceId);
       if (adSetIds && adSetIds.length > 0) params.set('ad_set_ids', adSetIds.join(','));
       if (campaignIds && campaignIds.length > 0) params.set('campaign_ids', campaignIds.join(','));
       if (connectionIds && connectionIds.length > 0) params.set('connection_ids', connectionIds.join(','));
@@ -84,7 +86,7 @@ export function useAds(dateRange?: DateRange, adSetIds?: string[], connectionIds
 
   useEffect(() => {
     fetchAds();
-  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), adSetIds?.join(','), campaignIds?.join(','), refetchSignal, activeWorkspaceId, connectionIds?.join(',')]);
+  }, [effectiveId, dateRange?.start?.getTime(), dateRange?.end?.getTime(), adSetIds?.join(','), campaignIds?.join(','), refetchSignal, activeWorkspaceId, aggregateAll, connectionIds?.join(',')]);
 
   return { ads, loading, error, refetch: fetchAds };
 }
