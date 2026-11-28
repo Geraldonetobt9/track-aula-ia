@@ -3,6 +3,7 @@ import { SupabaseService } from '../../../shared/services/supabase.service';
 import { WebhooksService } from '../webhooks.service';
 import { DiscordLoggerService } from '../../../shared/services/discord-logger.service';
 import { SalesService } from '../../sales/sales.service';
+import { loadActiveIntegrations, pickIntegrationByProduct, productKeys } from '../checkout-routing';
 
 @Injectable()
 export class KirvanoProcessor {
@@ -37,15 +38,24 @@ export class KirvanoProcessor {
       };
     }
 
-    // Find integration by token
-    const { data: integration, error: integrationError } = await supabaseAdmin
-      .from('checkout_integrations')
-      .select('id, user_id, workspace_id, webhook_secret, use_commission_value')
-      .eq('platform', 'kirvano')
-      .eq('webhook_secret', authToken)
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle();
+    const products = body.products || body.data?.products || [];
+    const main = (Array.isArray(products) ? products.find((p: any) => !p?.is_order_bump) : null)
+      || products[0]
+      || body.product
+      || body.data?.product
+      || {};
+    const { rows, error: integrationError } = await loadActiveIntegrations(
+      supabaseAdmin,
+      'kirvano',
+      authToken,
+    );
+    const routed = pickIntegrationByProduct(rows, productKeys(main.id, main.ucode));
+    if (routed.ambiguous && routed.match) {
+      this.logger.warn(
+        `Kirvano: ${rows.length} integrações com o mesmo token para o produto ${main.id ?? '?'}; usando a mais antiga (${routed.match.id})`,
+      );
+    }
+    const integration = routed.match;
 
     if (integrationError || !integration) {
       this.discordLogger.logError('kirvano', {

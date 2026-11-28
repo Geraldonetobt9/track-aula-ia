@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../shared/services/supabase.service';
 import { DiscordLoggerService } from '../../shared/services/discord-logger.service';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
+import { parseProductIds } from '../webhooks/checkout-routing';
 
 @Injectable()
 export class IntegrationsService {
@@ -14,38 +15,54 @@ export class IntegrationsService {
   // Checkout integrations
   async listCheckoutIntegrations(userId: string, workspaceId?: string) {
     const db = this.supabase.getClient();
-    let query = db.from('checkout_integrations').select('id, platform, name, webhook_secret, is_active, last_webhook_at, use_commission_value').eq('user_id', userId);
+    let query = db.from('checkout_integrations').select('id, platform, name, webhook_secret, is_active, last_webhook_at, use_commission_value, product_ids').eq('user_id', userId);
     if (workspaceId) {
       query = query.eq('workspace_id', workspaceId);
     }
     const { data, error } = await query.order('created_at');
+    if (error && /product_ids/i.test(error.message ?? '')) {
+      let fallback = db
+        .from('checkout_integrations')
+        .select('id, platform, name, webhook_secret, is_active, last_webhook_at, use_commission_value')
+        .eq('user_id', userId);
+      if (workspaceId) fallback = fallback.eq('workspace_id', workspaceId);
+      const retry = await fallback.order('created_at');
+      if (retry.error) throw retry.error;
+      return (retry.data || []).map((row: Record<string, unknown>) => ({ ...row, product_ids: null }));
+    }
     if (error) throw error;
     return data || [];
   }
 
   async saveCheckoutIntegration(userId: string, body: any) {
     const db = this.supabase.getClient();
-    if (body.id) {
-      const { id, ...updates } = body;
-      const { data, error } = await db.from('checkout_integrations').update(updates).eq('id', id).eq('user_id', userId).select().single();
-      if (error) throw error;
-      return data;
+    if (body.product_ids !== undefined) {
+      body = { ...body, product_ids: parseProductIds(body.product_ids) };
     }
+    const write = async (payload: any) => {
+      if (payload.id) {
+        const { id, ...updates } = payload;
+        return db.from('checkout_integrations').update(updates).eq('id', id).eq('user_id', userId).select().single();
+      }
+      await this.planLimits.assertCanCreateIntegration(userId);
+      const insertPayload: Record<string, unknown> = { ...payload, user_id: userId };
+      if (payload.workspace_id) insertPayload.workspace_id = payload.workspace_id;
+      return db.from('checkout_integrations').insert(insertPayload).select().single();
+    };
 
-    await this.planLimits.assertCanCreateIntegration(userId);
-
-    const insertPayload: Record<string, unknown> = { ...body, user_id: userId };
-    if (body.workspace_id) {
-      insertPayload.workspace_id = body.workspace_id;
+    let { data, error } = await write(body);
+    if (error && /product_ids/i.test(error.message ?? '')) {
+      if (body.product_ids) {
+        throw new BadRequestException('Rode a migration de product_ids no Supabase antes de salvar os ids dos produtos.');
+      }
+      const { product_ids: _ignored, ...rest } = body;
+      ({ data, error } = await write(rest));
     }
-    const { data, error } = await db.from('checkout_integrations').insert(insertPayload).select().single();
     if (error) throw error;
-
-    await this.planLimits.invalidate(userId);
-
-    // Discord log — fire-and-forget
-    this.logIntegrationEvent(db, userId, body.workspace_id, body.platform, 'created');
-
+    if (!body.id) {
+      await this.planLimits.invalidate(userId);
+      this.logIntegrationEvent(db, userId, body.workspace_id, body.platform, 'created');
+    }
     return data;
   }
 

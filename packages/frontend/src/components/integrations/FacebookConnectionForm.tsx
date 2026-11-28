@@ -343,7 +343,7 @@ export function FacebookConnectionForm() {
     try {
       const resposta = await api.post<{ facebook_user_name: string; accounts_found: number }>(
         '/facebook/connect',
-        { access_token: valor },
+        { access_token: valor, workspace_id: activeWorkspaceId || undefined },
       );
 
       setToken('');

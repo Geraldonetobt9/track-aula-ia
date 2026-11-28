@@ -8,6 +8,7 @@ import {
 import { DiscordLoggerService } from '../../../shared/services/discord-logger.service';
 import { SalesService } from '../../sales/sales.service';
 import { parseXcod, extractAdIdFromValue } from './hotmart-tracking.util';
+import { loadActiveIntegrations, pickIntegrationByProduct, productKeys } from '../checkout-routing';
 
 const APPROVED_EVENTS = new Set(['PURCHASE_APPROVED', 'PURCHASE_COMPLETE']);
 const REFUNDED_EVENTS = new Set([
@@ -89,15 +90,19 @@ export class HotmartProcessor {
 
     const supabaseAdmin = this.supabase.getClient();
 
-    // Find integration by token
-    const { data: integration, error: integrationError } = await supabaseAdmin
-      .from('checkout_integrations')
-      .select('id, user_id, workspace_id, is_active, use_commission_value')
-      .eq('platform', 'hotmart')
-      .eq('is_active', true)
-      .eq('webhook_secret', authToken)
-      .limit(1)
-      .maybeSingle();
+    const product = payload.data?.product || {};
+    const { rows, error: integrationError } = await loadActiveIntegrations(
+      supabaseAdmin,
+      'hotmart',
+      authToken,
+    );
+    const routed = pickIntegrationByProduct(rows, productKeys(product.id, product.ucode));
+    if (routed.ambiguous && routed.match) {
+      this.logger.warn(
+        `Hotmart: ${rows.length} integrações com o mesmo token para o produto ${product.id ?? product.ucode ?? '?'}; usando a mais antiga (${routed.match.id})`,
+      );
+    }
+    const integration = routed.match;
 
     if (integrationError || !integration) {
       this.discordLogger.logError('hotmart', {
@@ -119,7 +124,6 @@ export class HotmartProcessor {
       ? 'approved'
       : 'refunded';
 
-    const product = payload.data?.product || {};
     const buyer = payload.data?.buyer || {};
 
     // The buyer's actual payment is the source of truth for sale amount.

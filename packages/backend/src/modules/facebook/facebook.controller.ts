@@ -40,17 +40,17 @@ export class FacebookController {
   // ============================================
 
   /**
-   * POST /api/facebook/connect  { access_token }
+   * POST /api/facebook/connect  { access_token, workspace_id? }
    *
    * Conectar = colar o token. Valida no Meta, descobre quem e o dono e
    * reaproveita saveOAuthConnection, que ja cifra o token e cria uma conexao
-   * por conta de anuncio encontrada.
+   * por conta de anuncio encontrada, na área pedida.
    */
   @Post('connect')
   @UseGuards(AuthGuard)
   async connect(
     @CurrentUser('id') userId: string,
-    @Body() body: { access_token?: string },
+    @Body() body: { access_token?: string; workspace_id?: string },
   ) {
     const token = (body?.access_token ?? '').trim();
     const info = await this.tokens.inspect(token);
@@ -61,6 +61,7 @@ export class FacebookController {
       info.facebookUserId,
       info.facebookUserName,
       info.expiresAt,
+      body?.workspace_id ?? null,
     );
 
     return {

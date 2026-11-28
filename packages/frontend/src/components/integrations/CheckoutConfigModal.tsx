@@ -31,7 +31,7 @@ interface CheckoutConfigModalProps {
   platform: CheckoutPlatform;
   integration: CheckoutIntegration | undefined;
   webhookUrl: string;
-  onSave: (params: { name: string; token: string; useCommissionValue: boolean }) => Promise<boolean>;
+  onSave: (params: { name: string; token: string; useCommissionValue: boolean; productIds: string }) => Promise<boolean>;
   onToggle: (active: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
   saving: boolean;
@@ -55,6 +55,7 @@ export function CheckoutConfigModal({
   const [token, setToken] = useState('');
   const [name, setName] = useState('');
   const [useCommissionValue, setUseCommissionValue] = useState(false);
+  const [productIds, setProductIds] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [attempted, setAttempted] = useState(false);
 
@@ -68,9 +69,10 @@ export function CheckoutConfigModal({
       setToken(integration?.webhook_secret || '');
       setName(integration?.name || '');
       setUseCommissionValue(integration?.use_commission_value ?? false);
+      setProductIds((integration?.product_ids ?? []).join(', '));
       setAttempted(false);
     }
-  }, [open, integration?.webhook_secret, integration?.use_commission_value, integration?.name]);
+  }, [open, integration?.webhook_secret, integration?.use_commission_value, integration?.name, integration?.product_ids]);
 
   const handleCopyUrl = () => {
     navigator.clipboard.writeText(displayUrl);
@@ -98,7 +100,7 @@ export function CheckoutConfigModal({
   const handleSave = async () => {
     setAttempted(true);
     if (!name.trim() || !token.trim()) return;
-    const success = await onSave({ name, token, useCommissionValue });
+    const success = await onSave({ name, token, useCommissionValue, productIds });
     if (success) {
       onOpenChange(false);
     }
@@ -242,6 +244,20 @@ export function CheckoutConfigModal({
                 {config.tokenHelp}
               </p>
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="product-ids">IDs dos produtos (separados por vírgula)</Label>
+            <Input
+              id="product-ids"
+              value={productIds}
+              onChange={(e) => setProductIds(e.target.value)}
+              placeholder="8727564, 1234567"
+              className="font-mono text-xs"
+            />
+            <p className="text-xs text-muted-foreground">
+              Opcional. Quando duas integrações usam o mesmo token, a venda vai para a lista que contém o id do produto (ou o ucode). Vazio = esta integração recebe o que nenhuma lista reclamar.
+            </p>
           </div>
 
           {/* Active Toggle */}

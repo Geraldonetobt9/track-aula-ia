@@ -87,7 +87,7 @@ export function CheckoutIntegrationsSection() {
   const configPlatform = selectedIntegration?.platform || selectedPlatformForNew;
   const configIntegration = selectedIntegration || undefined;
 
-  const handleSave = async (params: { name: string; token: string; useCommissionValue: boolean }) => {
+  const handleSave = async (params: { name: string; token: string; useCommissionValue: boolean; productIds: string }) => {
     if (!configPlatform) return false;
     return await saveIntegration({
       id: selectedIntegration?.id,
@@ -95,6 +95,7 @@ export function CheckoutIntegrationsSection() {
       name: params.name,
       token: params.token,
       useCommissionValue: params.useCommissionValue,
+      productIds: params.productIds,
     });
   };
 

@@ -7,7 +7,7 @@
 -- Cole no SQL Editor de um projeto Supabase NOVO E VAZIO e execute uma vez.
 -- Se o banco ja tiver algo, rode supabase/reset.sql antes.
 --
--- 5 migration(s), gerado em 2026-11-28.
+-- 7 migration(s), gerado em 2026-11-28.
 -- ============================================================
 
 -- ==================== 20261002120000_base.sql ====================
@@ -8420,4 +8420,27 @@ ALTER TABLE public.workspaces
 
 COMMENT ON COLUMN public.workspaces.view_content_value IS
   'Valor em BRL do evento ViewContent desta área. NULL = sem value.';
+
+
+-- ==================== 20261128223000_drop_workspaces_one_per_user.sql ====================
+
+-- A base criou um índice único em workspaces.user_id ("uma área por usuário").
+-- Com duas áreas na mesma conta, "Nova área" estoura esse índice e vira 500.
+-- Já foi removido na produção; este arquivo deixa o banco novo igual e pode
+-- rodar de novo sem efeito.
+
+DROP INDEX IF EXISTS public.idx_workspaces_one_per_user;
+
+
+-- ==================== 20261128223100_checkout_product_ids.sql ====================
+
+-- Integrações de checkout com o mesmo token (um hottok da Hotmart para a conta
+-- inteira) escolhem a área pelo id do produto. Lista vazia = coringa: recebe
+-- a venda que nenhuma outra lista reclama. Não mexe nas linhas que já existem.
+
+ALTER TABLE public.checkout_integrations
+  ADD COLUMN IF NOT EXISTS product_ids text[];
+
+COMMENT ON COLUMN public.checkout_integrations.product_ids IS
+  'Ids de produto desta integração (Hotmart product.id ou ucode). NULL = recebe o que nenhuma outra lista reclamar.';
 

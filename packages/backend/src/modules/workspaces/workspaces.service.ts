@@ -108,8 +108,14 @@ export class WorkspacesService {
       .select()
       .single();
 
-    if (error) throw error;
-
+    if (error) {
+      if (error.code === '23505') {
+        throw new BadRequestException(
+          'O banco ainda só permite uma área por usuário. Rode a migration que remove idx_workspaces_one_per_user.',
+        );
+      }
+      throw error;
+    }
 
     return data;
   }
