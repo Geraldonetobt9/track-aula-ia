@@ -9,6 +9,8 @@ export interface CheckoutIntegration {
   is_active: boolean;
   use_commission_value: boolean;
   last_webhook_at: string | null;
+  /** Ids de produto desta integração. Null = coringa. */
+  product_ids?: string[] | null;
 }
 
 export interface CheckoutPlatformConfig {

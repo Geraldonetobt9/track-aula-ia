@@ -13,6 +13,7 @@ import {
   getAccountCurrency,
 } from '../../shared/helpers/currency';
 import { META_API_VERSION } from '../../shared/constants/meta-api';
+import { chooseFacebookWorkspace } from './facebook-workspace';
 
 const FB_API_VERSION = META_API_VERSION;
 
@@ -323,6 +324,60 @@ export class FacebookService {
   // ============================================
   // Get decrypted token for a connection (used by other services)
   // ============================================
+  /**
+   * Área da conexão: a pedida, se for do usuário; senão a que já tem essa
+   * conta; senão a única área; senão pede para escolher.
+   */
+  async resolveFacebookWorkspaceId(
+    userId: string,
+    requested?: string | null,
+    adAccountId?: string | null,
+  ): Promise<string> {
+    const client = this.supabase.getClient();
+    let requestedOwned = false;
+    if (requested) {
+      const { data, error } = await client
+        .from('workspaces')
+        .select('id')
+        .eq('id', requested)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (error) throw new BadRequestException(error.message);
+      requestedOwned = !!data;
+    }
+
+    let connectionWorkspaceId: string | null = null;
+    if (!requested && adAccountId) {
+      const withPrefix = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+      const plain = withPrefix.replace(/^act_/, '');
+      const { data, error } = await client
+        .from('facebook_connections')
+        .select('workspace_id')
+        .eq('user_id', userId)
+        .in('ad_account_id', [withPrefix, plain])
+        .limit(1)
+        .maybeSingle();
+      if (error) throw new BadRequestException(error.message);
+      connectionWorkspaceId = data?.workspace_id ?? null;
+    }
+
+    const { data: workspaces, error: wsError } = await client
+      .from('workspaces')
+      .select('id')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true });
+    if (wsError) throw new BadRequestException(wsError.message);
+
+    const choice = chooseFacebookWorkspace({
+      requestedId: requested,
+      requestedOwned,
+      connectionWorkspaceId,
+      workspaceIds: (workspaces ?? []).map((row: { id: string }) => row.id),
+    });
+    if ('error' in choice) throw new BadRequestException(choice.error);
+    return choice.workspaceId;
+  }
+
   async getDecryptedToken(connectionId: string): Promise<string> {
     const client = this.supabase.getClient();
     const { data: conn, error } = await client
@@ -348,23 +403,12 @@ export class FacebookService {
     facebookUserId: string,
     facebookUserName: string,
     tokenExpiresAt: Date | null,
+    workspaceId?: string | null,
   ): Promise<{ savedCount: number }> {
     const client = this.supabase.getClient();
-
-    // Fetch the user's workspace (required for facebook_connections)
-    const { data: workspace, error: wsError } = await client
-      .from('workspaces')
-      .select('id')
-      .eq('user_id', userId)
-      .limit(1)
-      .maybeSingle();
-
-    if (wsError || !workspace) {
-      this.logger.error(`No workspace found for user ${userId}: ${wsError?.message || 'not found'}`);
-      throw new BadRequestException('Workspace não encontrado. Crie um workspace antes de conectar o Facebook.');
-    }
-
-    const workspaceId = workspace.id;
+    const chosenWorkspace = workspaceId
+      ? await this.resolveFacebookWorkspaceId(userId, workspaceId)
+      : null;
 
     const encAccessToken = this.encryption.encrypt(accessToken);
     const now = new Date().toISOString();
@@ -417,11 +461,13 @@ export class FacebookService {
           .eq('id', existingId);
       } else {
         // Insert new connection (is_active defaults to false)
+        const rowWorkspace = chosenWorkspace
+          ?? await this.resolveFacebookWorkspaceId(userId, null, adAccountId);
         const { error } = await client
           .from('facebook_connections')
           .insert({
             user_id: userId,
-            workspace_id: workspaceId,
+            workspace_id: rowWorkspace,
             access_token: encAccessToken,
             ad_account_id: adAccountId,
             facebook_user_id: facebookUserId,

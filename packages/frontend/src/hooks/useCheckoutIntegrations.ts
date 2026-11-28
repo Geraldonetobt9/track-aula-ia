@@ -15,6 +15,8 @@ export interface SaveIntegrationParams {
   name: string;
   token: string;
   useCommissionValue: boolean;
+  /** Texto do campo, separado por vírgula. Vazio limpa a lista. */
+  productIds?: string;
 }
 
 export function useCheckoutIntegrations() {
@@ -102,6 +104,7 @@ export function useCheckoutIntegrations() {
         webhook_secret: params.token.trim(),
         workspace_id: activeWorkspaceId || undefined,
         use_commission_value: params.useCommissionValue,
+        product_ids: params.productIds ?? '',
       });
 
       queryClient.invalidateQueries({ queryKey: ['workspaces'] });

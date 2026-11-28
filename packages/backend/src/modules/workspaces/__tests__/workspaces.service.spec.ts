@@ -36,6 +36,12 @@ describe('WorkspacesService', () => {
       await expect(service.create('user-1', '')).rejects.toThrow(BadRequestException);
     });
 
+    it('turns a unique violation into a clear 400', async () => {
+      const chain = buildChain({ data: null, error: { code: '23505', message: 'duplicate key value' } });
+      const service = await compile(jest.fn().mockReturnValue(chain));
+      await expect(service.create('user-1', 'Casa Sem Xixi')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
     it('inserts the workspace without touching other rows', async () => {
       const workspace = { id: 'ws-1', user_id: 'user-1', name: 'Casa Sem Xixi' };
       const chain = buildChain({ data: workspace, error: null });
