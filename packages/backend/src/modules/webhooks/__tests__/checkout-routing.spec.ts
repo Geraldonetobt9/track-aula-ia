@@ -1,8 +1,10 @@
 import { pickIntegrationByProduct, productKeys } from '../checkout-routing';
 
-const edv = { id: 'edv', product_ids: null, created_at: '2026-01-01T00:00:00Z' };
+const edv = { id: 'edv', user_id: 'u', workspace_id: 'w-edv', product_ids: null, created_at: '2026-01-01T00:00:00Z' };
 const csx = {
   id: 'csx',
+  user_id: 'u',
+  workspace_id: 'w-csx',
   product_ids: ['111', '222', '333', '444'],
   created_at: '2026-06-01T00:00:00Z',
 };
@@ -32,14 +34,14 @@ describe('pickIntegrationByProduct', () => {
   });
 
   it('várias sem lista: fica a mais antiga e avisa', () => {
-    const newer = { id: 'nova', product_ids: null, created_at: '2026-08-01T00:00:00Z' };
+    const newer = { id: 'nova', user_id: 'u', workspace_id: 'w-nova', product_ids: null, created_at: '2026-08-01T00:00:00Z' };
     const decision = pickIntegrationByProduct([newer, edv], productKeys('1'));
     expect(decision.match?.id).toBe('edv');
     expect(decision.ambiguous).toBe(true);
   });
 
   it('nenhuma lista vazia e produto sem dono: a mais antiga, com aviso', () => {
-    const other = { id: 'outra', product_ids: ['9'], created_at: '2026-02-01T00:00:00Z' };
+    const other = { id: 'outra', user_id: 'u', workspace_id: 'w-outra', product_ids: ['9'], created_at: '2026-02-01T00:00:00Z' };
     const decision = pickIntegrationByProduct([csx, other], productKeys('1'));
     expect(decision.match?.id).toBe('outra');
     expect(decision.ambiguous).toBe(true);

@@ -7,8 +7,8 @@
 
 export interface RoutableIntegration {
   id: string;
-  user_id?: string;
-  workspace_id?: string;
+  user_id: string;
+  workspace_id: string;
   use_commission_value?: boolean;
   webhook_secret?: string | null;
   product_ids?: string[] | null;
@@ -92,13 +92,18 @@ export async function loadActiveIntegrations(
       .eq('webhook_secret', secret)
       .order('created_at', { ascending: true });
 
+  const usable = (rows: any[] | null | undefined): RoutableIntegration[] =>
+    (rows ?? []).filter((row) => row?.id && row.user_id && row.workspace_id);
+
   const first = await run(INTEGRATION_COLUMNS);
   if (first.error && missingProductIdsColumn(first.error)) {
     const retry = await run(INTEGRATION_COLUMNS.replace(', product_ids', ''));
-    const rows = (retry.data ?? []).map((row: RoutableIntegration) => ({ ...row, product_ids: null }));
-    return { rows, error: retry.error ?? null };
+    return {
+      rows: usable(retry.data).map((row) => ({ ...row, product_ids: null })),
+      error: retry.error ?? null,
+    };
   }
-  return { rows: first.data ?? [], error: first.error ?? null };
+  return { rows: usable(first.data), error: first.error ?? null };
 }
 
 /** Texto do formulário ("1, 2, 3") ou array vira lista, ou null se ficou vazio. */
