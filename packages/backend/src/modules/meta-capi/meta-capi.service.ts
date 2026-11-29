@@ -25,6 +25,8 @@ export interface WorkspaceTrackingConfig {
   pixelId: string | null;
   /** Valor do ViewContent em BRL. Null = o evento sai sem value. */
   viewContentValue: number | null;
+  /** false = não manda Purchase. PageView e InitiateCheckout seguem. */
+  capiSendPurchase: boolean;
   token: string | null;
   testEventCode: string | null;
 }
@@ -141,17 +143,35 @@ export class MetaCapiService {
     if (cached) return cached === 'none' ? null : cached;
 
     const columns =
-      'id, user_id, tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser, view_content_value';
+      'id, user_id, tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser, view_content_value, capi_send_purchase';
     const client = this.supabase.getClient();
     let { data, error } = await client.from('workspaces').select(columns).eq('id', workspaceId).maybeSingle();
-    // A coluna é nova. Sem ela o rastreio e o pixel continuam, só sem valor no ViewContent.
+    // Colunas novas. Sem elas o rastreio e o pixel continuam: ViewContent sem
+    // valor, e o Purchase ligado (o comportamento de hoje).
+    if (error && /capi_send_purchase/i.test(`${error.message ?? ''} ${error.code ?? ''}`)) {
+      const retry = await client
+        .from('workspaces')
+        .select(columns.replace(', capi_send_purchase', ''))
+        .eq('id', workspaceId)
+        .maybeSingle();
+      data = retry.data
+        ? ({ ...(retry.data as unknown as Record<string, unknown>), capi_send_purchase: true } as typeof data)
+        : null;
+      error = retry.error;
+    }
     if (error && /view_content_value/i.test(`${error.message ?? ''} ${error.code ?? ''}`)) {
       const retry = await client
         .from('workspaces')
-        .select(columns.replace(', view_content_value', ''))
+        .select(columns.replace(', view_content_value', '').replace(', capi_send_purchase', ''))
         .eq('id', workspaceId)
         .maybeSingle();
-      data = retry.data ? ({ ...(retry.data as unknown as Record<string, unknown>), view_content_value: null } as typeof data) : null;
+      data = retry.data
+        ? ({
+            ...(retry.data as unknown as Record<string, unknown>),
+            view_content_value: null,
+            capi_send_purchase: true,
+          } as typeof data)
+        : null;
       error = retry.error;
     }
 
@@ -180,6 +200,7 @@ export class MetaCapiService {
       domain: data.tracking_domain ?? null,
       pixelId: data.meta_pixel_id ?? null,
       viewContentValue: viewContentAmount(data.view_content_value),
+      capiSendPurchase: data.capi_send_purchase !== false,
       token,
       testEventCode: data.meta_test_event_code ?? null,
     };
@@ -302,6 +323,13 @@ export class MetaCapiService {
     const first = lines[0];
     const config = await this.getConfig(first.workspace_id);
     if (!this.enabled(config)) return;
+    // A venda já está no painel. Aqui só se decide o Purchase. Desligado na
+    // área (pixel nativo da Hotmart já manda), não reserva e não envia.
+    if (!config.capiSendPurchase) {
+      const orderId = first.order_external_id || first.external_id || first.id;
+      this.logger.log(`[CAPI] Purchase ${orderId} nao enviado: capi_send_purchase desligado na area`);
+      return;
+    }
 
     const client = this.supabase.getClient();
     const withSession = lines.find((l) => l.session_id);
@@ -428,6 +456,7 @@ export class MetaCapiService {
       if (!this.enabled(config)) continue;
 
       const event = row.payload as MetaEvent;
+      if (event.event_name === 'Purchase' && !config.capiSendPurchase) continue;
       // O Meta recusa evento velho; nesse caso vale a hora do reenvio.
       if (nowSeconds() - event.event_time > MAX_EVENT_AGE_S) event.event_time = nowSeconds();
 

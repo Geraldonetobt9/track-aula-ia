@@ -12,6 +12,8 @@ export interface CapiSettings {
   meta_mirror_browser: boolean;
   /** Valor do ViewContent em BRL. Null = evento sem value. */
   view_content_value: number | null;
+  /** false = esta área não manda Purchase. Os outros eventos seguem. */
+  capi_send_purchase?: boolean;
   /** O token nunca volta: só se sabe se existe. */
   has_capi_token: boolean;
 }
@@ -26,6 +28,7 @@ export interface CapiSettingsUpdate {
   meta_test_event_code?: string;
   meta_mirror_browser?: boolean;
   view_content_value?: number | null;
+  capi_send_purchase?: boolean;
 }
 
 export interface CapiEventRow {

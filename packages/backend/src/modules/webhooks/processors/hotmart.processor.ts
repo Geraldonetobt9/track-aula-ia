@@ -382,10 +382,6 @@ export class HotmartProcessor {
       sold_at: soldAt,
       metadata: {
         event: hotmartEvent,
-        hottok:
-          (headers?.['x-hottok'] as string) ||
-          (headers?.['x-hotmart-hottok'] as string) ||
-          null,
         xcod_raw: xcod,
         src,
         sck,

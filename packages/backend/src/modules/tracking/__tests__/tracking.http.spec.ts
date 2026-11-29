@@ -52,7 +52,19 @@ describe('Rotas públicas do rastreio (HTTP)', () => {
       .useValue({
         getClient: () => ({
           rpc,
-          from: () => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }),
+          from: () => {
+            const builder: Record<string, unknown> = {};
+            const chain = () => builder;
+            builder.select = chain;
+            builder.eq = chain;
+            builder.neq = chain;
+            builder.gte = chain;
+            builder.lte = chain;
+            builder.order = chain;
+            builder.limit = chain;
+            builder.maybeSingle = () => maybeSingle();
+            return builder;
+          },
         }),
       })
       .overrideProvider(MetaCapiService)
@@ -177,10 +189,11 @@ describe('Rotas públicas do rastreio (HTTP)', () => {
         { host: 'track.loja.com.br', origin: 'https://www.loja.com.br' },
       );
       const cookies = ([] as string[]).concat(res.headers['set-cookie'] as any);
-      expect(cookies).toHaveLength(3);
+      expect(cookies).toHaveLength(4);
       expect(cookies[0]).toBe(`_stl_vid=${VID}; Max-Age=31536000; Domain=loja.com.br; Path=/; SameSite=Lax; Secure`);
-      expect(cookies[1]).toContain(`_fbp=${encodeURIComponent(FBP)}; Max-Age=7776000; Domain=loja.com.br`);
-      expect(cookies[2]).toContain('_fbc=');
+      expect(cookies[1]).toBe(`_stl_sid=${SID}; Max-Age=1800; Domain=loja.com.br; Path=/; SameSite=Lax; Secure`);
+      expect(cookies[2]).toContain(`_fbp=${encodeURIComponent(FBP)}; Max-Age=7776000; Domain=loja.com.br`);
+      expect(cookies[3]).toContain('_fbc=');
     });
 
     it('fora do subdominio do cliente, nao grava cookie', async () => {

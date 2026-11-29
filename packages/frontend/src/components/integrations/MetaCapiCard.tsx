@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CircleCheck, CircleDashed, Send } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { errorMessage } from '@/lib/utils';
 import { useCapiSettings } from '@/hooks/useCapi';
@@ -133,6 +134,28 @@ export function MetaCapiCard() {
           Com o código de teste preenchido, os eventos aparecem em "Eventos de teste" e não contam nas campanhas —
           apague o código depois de conferir.
         </p>
+
+        <div className="flex items-center justify-between gap-4 rounded-lg border border-foreground/5 px-3 py-3">
+          <div className="space-y-0.5">
+            <p className="text-sm text-foreground">Enviar Purchase pela API de Conversões</p>
+            <p className="text-xs text-muted-foreground">
+              Desligue na área cujo pixel da Hotmart já manda Purchase. A venda continua no painel. PageView,
+              InitiateCheckout e ViewContent não mudam.
+            </p>
+          </div>
+          <Switch
+            checked={settings.capi_send_purchase !== false}
+            disabled={saving}
+            onCheckedChange={async (on) => {
+              try {
+                await save({ capi_send_purchase: on });
+              } catch (e) {
+                toast({ title: 'Não foi possível salvar', description: errorMessage(e), variant: 'destructive' });
+              }
+            }}
+            aria-label="Enviar Purchase pela API de Conversões"
+          />
+        </div>
 
         <div className="space-y-0.5 rounded-lg border border-foreground/5 bg-foreground/[0.02] px-3 py-3">
           <p className="text-sm text-foreground">Pixel do Meta na página</p>

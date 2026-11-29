@@ -251,6 +251,69 @@ describe('MetaCapiService', () => {
       expect(update.args[0]).toMatchObject({ status: 'sent', attempts: 1, fbtrace_id: 'TRACE1' });
     });
 
+    it('capi_send_purchase desligado: a venda já está na lista e o Purchase não sai', async () => {
+      const { service, calls } = makeService({
+        'workspaces.select': { data: { ...WORKSPACE_ROW, capi_send_purchase: false }, error: null },
+        'sales.select': { data: [line({})], error: null },
+        'tracking_sessions.select': { data: SESSION, error: null },
+        'capi_events.insert': { data: { id: 'row-1' }, error: null },
+      });
+      await service.sendPurchases(['sale-1']);
+      expect(calls.some((c) => c.table === 'sales' && c.op === 'select')).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(calls.some((c) => c.table === 'capi_events')).toBe(false);
+    });
+
+    it('capi_send_purchase ligado: o Purchase sai como hoje', async () => {
+      const { service } = makeService({
+        'workspaces.select': { data: { ...WORKSPACE_ROW, capi_send_purchase: true }, error: null },
+        'sales.select': { data: [line({})], error: null },
+        'tracking_sessions.select': { data: SESSION, error: null },
+        'capi_events.insert': { data: { id: 'row-1' }, error: null },
+      });
+      await service.sendPurchases(['sale-1']);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sentBody().data[0].event_id).toBe('purchase:HP1');
+    });
+
+    it('com o Purchase desligado, PageView e InitiateCheckout continuam', async () => {
+      const { service } = makeService({
+        'workspaces.select': { data: { ...WORKSPACE_ROW, capi_send_purchase: false }, error: null },
+      });
+      await service.sendWebEvents(WS, [
+        {
+          type: 'pageview',
+          eventId: 'e-pv',
+          url: 'https://www.loja.com.br/oferta',
+          visitorId: VID,
+          sessionId: SID,
+          ip: null,
+          userAgent: null,
+          fbp: null,
+          fbc: null,
+          city: null,
+          region: null,
+          country: null,
+        },
+        {
+          type: 'checkout_click',
+          eventId: 'e-ic',
+          url: 'https://www.loja.com.br/oferta',
+          visitorId: VID,
+          sessionId: SID,
+          ip: null,
+          userAgent: null,
+          fbp: null,
+          fbc: null,
+          city: null,
+          region: null,
+          country: null,
+        },
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sentBody().data.map((e: { event_name: string }) => e.event_name)).toEqual(['PageView', 'InitiateCheckout']);
+    });
+
     it('order bump com transacao propria (Hotmart) nao vira Purchase', async () => {
       const { service } = makeService({
         'sales.select': {

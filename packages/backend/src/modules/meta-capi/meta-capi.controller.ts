@@ -43,10 +43,36 @@ export class MetaCapiController {
       .getClient()
       .from('workspaces')
       .select(
-        'tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser, view_content_value',
+        'tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser, view_content_value, capi_send_purchase',
       )
       .eq('id', query.workspace_id)
       .single();
+    if (error && /capi_send_purchase/i.test(error.message ?? '')) {
+      const retry = await this.supabase
+        .getClient()
+        .from('workspaces')
+        .select(
+          'tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser, view_content_value',
+        )
+        .eq('id', query.workspace_id)
+        .single();
+      if (retry.error && /view_content_value/i.test(retry.error.message ?? '')) {
+        const older = await this.supabase
+          .getClient()
+          .from('workspaces')
+          .select(
+            'tracking_platform, tracking_param, tracking_domain, meta_pixel_id, meta_capi_token, meta_test_event_code, meta_mirror_browser',
+          )
+          .eq('id', query.workspace_id)
+          .single();
+        if (older.error) throw new Error(older.error.message);
+        const { meta_capi_token, ...rest } = older.data;
+        return { ...rest, view_content_value: null, capi_send_purchase: true, has_capi_token: !!meta_capi_token };
+      }
+      if (retry.error) throw new Error(retry.error.message);
+      const { meta_capi_token, ...rest } = retry.data;
+      return { ...rest, capi_send_purchase: true, has_capi_token: !!meta_capi_token };
+    }
     if (error && /view_content_value/i.test(error.message ?? '')) {
       const retry = await this.supabase
         .getClient()
@@ -58,7 +84,7 @@ export class MetaCapiController {
         .single();
       if (retry.error) throw new Error(retry.error.message);
       const { meta_capi_token, ...rest } = retry.data;
-      return { ...rest, view_content_value: null, has_capi_token: !!meta_capi_token };
+      return { ...rest, view_content_value: null, capi_send_purchase: true, has_capi_token: !!meta_capi_token };
     }
     if (error) throw new Error(error.message);
 
@@ -84,6 +110,7 @@ export class MetaCapiController {
     if (testCode !== undefined) update.meta_test_event_code = testCode;
     if (body.meta_mirror_browser !== undefined) update.meta_mirror_browser = body.meta_mirror_browser;
     if (body.view_content_value !== undefined) update.view_content_value = body.view_content_value;
+    if (body.capi_send_purchase !== undefined) update.capi_send_purchase = body.capi_send_purchase;
 
     if (Object.keys(update).length > 0) {
       const { error } = await this.supabase

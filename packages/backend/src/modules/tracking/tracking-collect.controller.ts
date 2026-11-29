@@ -15,6 +15,7 @@ const COLLECT_LIMIT_PER_MINUTE = 100;
 const RATE_WINDOW_MS = 60_000;
 
 const YEAR_S = 365 * 24 * 3600;
+const SESSION_S = 30 * 60;
 const FB_COOKIE_S = 90 * 24 * 3600;
 
 type Headers = Record<string, string | string[] | undefined>;
@@ -229,10 +230,12 @@ export class TrackingCollectController {
   }
 
   /**
-   * Regrava _stl_vid, _fbp e _fbc pelo servidor, no domínio raiz da página.
-   * Cookie gravado por JavaScript o Safari corta para 7 dias; gravado pela
-   * resposta do próprio domínio, vale o prazo pedido (com a ressalva de IP
-   * descrita na documentação).
+   * Regrava _stl_vid, _stl_sid, _fbp e _fbc pelo servidor, no domínio raiz da
+   * página. O _stl_sid também: o JavaScript às vezes grava a sessão num
+   * domínio que o navegador interno descarta, e 15 segundos depois o
+   * ViewContent abre outra sessão do mesmo visitante. Cookie gravado por
+   * JavaScript o Safari corta para 7 dias; gravado pela resposta do próprio
+   * domínio, vale o prazo pedido.
    */
   private setFirstPartyCookies(req: FastifyRequest, res: FastifyReply, batch: CollectBatch): void {
     const headers = req.headers as Headers;
@@ -247,7 +250,10 @@ export class TrackingCollectController {
     const cookie = (name: string, value: string, maxAge: number) =>
       `${name}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Domain=${domain}; Path=/; SameSite=Lax; Secure`;
 
-    const cookies = [cookie('_stl_vid', batch.visitorId, YEAR_S)];
+    const cookies = [
+      cookie('_stl_vid', batch.visitorId, YEAR_S),
+      cookie('_stl_sid', batch.sessionId, SESSION_S),
+    ];
     if (batch.fbp) cookies.push(cookie('_fbp', batch.fbp, FB_COOKIE_S));
     if (batch.fbc) cookies.push(cookie('_fbc', batch.fbc, FB_COOKIE_S));
     res.header('Set-Cookie', cookies);

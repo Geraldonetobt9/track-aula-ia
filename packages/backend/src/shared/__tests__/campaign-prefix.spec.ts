@@ -1,5 +1,6 @@
 import {
   campaignInScope,
+  workspaceIdForCampaign,
   dedupeConnections,
   outrosCampaigns,
   parseCampaignPrefixes,
@@ -98,6 +99,17 @@ describe('fatias somam o total', () => {
     const scope = spendScopeForWorkspace([edv], edv.id);
     expect(campaignInScope('edvx-sem-traco', scope)).toBe(false);
     expect(campaignInScope('edv-video-1', scope)).toBe(true);
+  });
+});
+
+describe('workspaceIdForCampaign', () => {
+  const edv = { id: 'dab0157a', prefixes: ['edv-'] };
+  const csx = { id: 'e7e00657', prefixes: ['csx-'] };
+
+  it('edv- vai para a área EDV e csx- para a CSX', () => {
+    expect(workspaceIdForCampaign('edv-video-1', [edv, csx], 'conexao')).toBe('dab0157a');
+    expect(workspaceIdForCampaign('CSX-plano', [edv, csx], 'conexao')).toBe('e7e00657');
+    expect(workspaceIdForCampaign('organico', [edv, csx], 'conexao')).toBe('conexao');
   });
 });
 
