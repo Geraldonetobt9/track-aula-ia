@@ -58,6 +58,34 @@ describe('webhook → venda → Purchase', () => {
     expect(order).toEqual(['processor', 'capi']);
   });
 
+  it('Purchase da CAPI desligado não apaga a venda que o webhook já gravou', async () => {
+    const { svc, persisted } = salesService();
+    const { service, capi } = build(async () => {
+      await svc.upsertFromWebhook({
+        user_id: 'u',
+        status: 'approved',
+        external_id: 'HP-CSX',
+        amount: 37,
+        workspace_id: 'e7e00657-0000-4000-8000-000000000001',
+      });
+      return { status: 200, body: { ok: true } };
+    });
+    // A área está com capi_send_purchase = false: sendPurchases volta sem chamar o Meta.
+    capi.sendPurchases.mockResolvedValue(undefined);
+
+    await service.processDirect({
+      platform: 'hotmart',
+      body: {},
+      authToken: 't',
+      rawBody: '{}',
+    });
+
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0].external_id).toBe('HP-CSX');
+    expect(persisted[0].amount).toBe(37);
+    expect(capi.sendPurchases).toHaveBeenCalledWith(['sale-1']);
+  });
+
   it('plataforma dos containers (Yampi): processor generico, indexador no utm_term, Purchase no fim', async () => {
     const { svc, persisted } = salesService();
     const capi = { sendPurchases: jest.fn().mockResolvedValue(undefined) };

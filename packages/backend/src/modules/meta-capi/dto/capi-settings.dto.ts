@@ -54,4 +54,9 @@ export class UpdateCapiSettingsDto {
   @Min(0.01)
   @Max(99999.99)
   view_content_value?: number | null;
+
+  /** false = esta área não manda Purchase pela CAPI. Os outros eventos seguem. */
+  @IsOptional()
+  @IsBoolean()
+  capi_send_purchase?: boolean;
 }
