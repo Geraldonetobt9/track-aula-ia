@@ -10,6 +10,7 @@ import {
 } from '../../shared/helpers/currency';
 import { toExclusiveEndDate, toStartOfDayUTC } from '../../shared/helpers/date-range';
 import { META_API_VERSION } from '../../shared/constants/meta-api';
+import { spendWithAdTax } from '../../shared/ad-spend-tax';
 import {
   campaignInScope,
   dedupeConnections,
@@ -440,9 +441,11 @@ export class LiveMetricsService {
     const lifetimeRevenue = round2(Number(rpc.lifetime_revenue));
     const adSpend = round2(adSpendResult.total);
     const adSpendTax = round2(adSpend * (taxPercentage / 100));
-    const netRevenue = round2(grossRevenue - adSpend - adSpendTax);
-    const roas = adSpend > 0 ? grossRevenue / adSpend : 0;
-    const cpa = salesCount > 0 ? adSpend / salesCount : 0;
+    // ROAS, CPA e lucro usam o gasto com o imposto da área: mídia × (1 + taxa/100).
+    const taxedSpend = spendWithAdTax(adSpend, taxPercentage);
+    const netRevenue = round2(grossRevenue - taxedSpend);
+    const roas = taxedSpend > 0 ? grossRevenue / taxedSpend : 0;
+    const cpa = salesCount > 0 ? taxedSpend / salesCount : 0;
 
     // chartData: merge per-day revenue (from RPC) with per-day ad spend (from Facebook).
     const revenueByDate = new Map<string, number>(

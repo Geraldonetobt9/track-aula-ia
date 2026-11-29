@@ -100,20 +100,38 @@ const SOURCE = `(function (w, d) {
   }
 
   var cookieDomain;
-  function setCookie(k, v, maxAge) {
-    var base = k + '=' + encodeURIComponent(v) + '; max-age=' + maxAge + '; path=/; SameSite=Lax' +
+  function cookieTail(maxAge) {
+    return '; max-age=' + maxAge + '; path=/; SameSite=Lax' +
       (location.protocol == 'https:' ? '; Secure' : '');
-    var parts, i, dom;
-    if (cookieDomain === undefined) {
-      cookieDomain = '';
-      parts = location.hostname.split('.');
-      for (i = parts.length - 2; i >= 0; i--) {
-        dom = parts.slice(i).join('.');
-        d.cookie = base + '; domain=' + dom;
-        if (getCookie(k) === v) { cookieDomain = dom; return; }
+  }
+  // O domínio raiz (loja.com.br) é testado com um cookie descartável. Usar o
+  // próprio _stl_vid mentia: se ele já existia no host, a leitura "batia"
+  // mesmo com domain=com.br recusado, e o _stl_sid seguinte ia para um domínio
+  // que o navegador joga fora. Segundos depois (o ViewContent de 15s) a sessão
+  // nascia de novo, com o mesmo visitante.
+  function pickDomain() {
+    var test = '_stl_cd', val = String(Math.random()).slice(2, 12);
+    var tail = cookieTail(60), parts = location.hostname.split('.'), i, dom;
+    d.cookie = test + '=; max-age=0; path=/';
+    for (i = parts.length - 2; i >= 0; i--) {
+      dom = parts.slice(i).join('.');
+      d.cookie = test + '=' + val + tail + '; domain=' + dom;
+      if (getCookie(test) === val) {
+        d.cookie = test + '=; max-age=0; path=/; domain=' + dom;
+        d.cookie = test + '=; max-age=0; path=/';
+        return dom;
       }
     }
-    d.cookie = base + (cookieDomain ? '; domain=' + cookieDomain : '');
+    d.cookie = test + '=; max-age=0; path=/';
+    return '';
+  }
+  function setCookie(k, v, maxAge) {
+    var base = k + '=' + encodeURIComponent(v) + cookieTail(maxAge);
+    if (cookieDomain === undefined) cookieDomain = pickDomain();
+    if (cookieDomain) d.cookie = base + '; domain=' + cookieDomain;
+    // Host-only junto: o navegador interno do Instagram/Facebook mostra o
+    // cookie com Domain na hora e descarta segundos depois. Este fica.
+    d.cookie = base;
   }
 
   function urlParam(s, k) {

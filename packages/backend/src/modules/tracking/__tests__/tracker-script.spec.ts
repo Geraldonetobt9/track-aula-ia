@@ -40,6 +40,8 @@ interface LoadOptions {
   abTests?: TrackerAbTest[];
   /** Navegador que recusa cookie: o que for gravado some. */
   blockCookies?: boolean;
+  /** Navegador interno: aceita o cookie na hora, mas descarta o que tem Domain. */
+  rejectDomainCookies?: boolean;
 }
 
 /**
@@ -59,6 +61,18 @@ function loadPage(url: string, html = '', opts: LoadOptions = {}): Page {
   const beacons: any[] = [];
 
   for (const c of opts.cookies ?? []) w.document.cookie = `${c}; path=/`;
+  if (opts.rejectDomainCookies) {
+    const proto = Object.getOwnPropertyDescriptor(w.Document.prototype, 'cookie')
+      ?? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(w.document), 'cookie');
+    Object.defineProperty(w.document, 'cookie', {
+      configurable: true,
+      get: () => proto!.get!.call(w.document),
+      set: (value: string) => {
+        if (/;\s*domain=/i.test(value) && !/max-age=0/i.test(value)) return;
+        proto!.set!.call(w.document, value);
+      },
+    });
+  }
   if (opts.blockCookies) {
     Object.defineProperty(w.document, 'cookie', { get: () => '', set: () => undefined, configurable: true });
   }
@@ -571,6 +585,22 @@ describe('tracker.js', () => {
   });
 
   describe('Sessao, saida e eventos proprios', () => {
+    it('sessao continua a mesma quando o navegador descarta cookie com Domain', async () => {
+      const vid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+      const page = loadPage('https://www.loja.com.br/oferta?utm_source=facebook&utm_content=criativo|120245519580910309', '', {
+        cookies: [`_stl_vid=${vid}`],
+        rejectDomainCookies: true,
+      });
+      await ready(page);
+      const sid = sidOf(page);
+      expect(sid).toMatch(UUID);
+      expect(page.beacons[0].sid).toBe(sid);
+      expect(page.beacons[0].vid).toBe(vid);
+      page.hide();
+      expect(page.beacons.every((b) => b.sid === sid)).toBe(true);
+      expect(page.dom.window.document.cookie).not.toContain('_stl_cd=');
+    });
+
     it('guarda visitante, sessao e UTMs em cookies do dominio raiz', () => {
       const page = loadPage('https://www.loja.com.br/oferta?utm_source=facebook');
       const cookie = page.dom.window.document.cookie;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../shared/services/supabase.service';
 import { EncryptionService } from '../../shared/services/encryption.service';
@@ -7,6 +8,7 @@ import {
   getExchangeRate,
 } from '../../shared/helpers/currency';
 import { META_API_VERSION } from '../../shared/constants/meta-api';
+import { loadWorkspacePrefixes, workspaceIdForCampaign } from '../../shared/campaign-prefix';
 import {
   SPEND_FRESH_MS,
   addDaysYmd,
@@ -108,6 +110,15 @@ export class AdSpendSyncService {
     for (const [workspaceId, bucket] of byWorkspace) {
       if (refreshed >= CRON_MAX_ACCOUNTS) break;
       checked += 1;
+      try {
+        // Nome e orçamento entram em campaigns mesmo quando o gasto do dia já
+        // está fresco: sem o nome, o prefixo (edv-, csx-) não acha a área.
+        await this.syncCampaignCatalog(bucket.userId, workspaceId, bucket.rows);
+      } catch (err: any) {
+        const message = err?.message ?? String(err);
+        this.logger.warn(`[ad-spend cron] campanhas ${workspaceId}: ${message}`);
+        if (rateLimited(message)) return { checked, refreshed, stopped: 'rate_limit' };
+      }
       if (await this.dbCovers(workspaceId, since, today)) continue;
       try {
         await this.refreshWindow(bucket.userId, workspaceId, since, today, bucket.rows);
@@ -115,12 +126,76 @@ export class AdSpendSyncService {
       } catch (err: any) {
         const message = err?.message ?? String(err);
         this.logger.warn(`[ad-spend cron] ${workspaceId}: ${message}`);
-        if (/rate limit|request limit|too many calls/i.test(message)) {
-          return { checked, refreshed, stopped: 'rate_limit' };
-        }
+        if (rateLimited(message)) return { checked, refreshed, stopped: 'rate_limit' };
       }
     }
     return { checked, refreshed };
+  }
+
+  /**
+   * Campanhas da conta (nome, status, orçamento) na tabela campaigns. A área
+   * sai do prefixo do nome; sem prefixo, fica a área da conexão.
+   */
+  private async syncCampaignCatalog(
+    userId: string,
+    fallbackWorkspaceId: string,
+    connections: ConnectionRow[],
+  ): Promise<void> {
+    const client = this.supabase.getClient();
+    const prefixes = await loadWorkspacePrefixes(client, userId);
+    const workspaces = prefixes ?? [];
+    for (const conn of connections) {
+      const token = this.encryption.decryptIfNeeded(conn.access_token);
+      const accountId = conn.ad_account_id.startsWith('act_')
+        ? conn.ad_account_id
+        : `act_${conn.ad_account_id}`;
+      const rate = await this.rateFor(accountId, token);
+      const remote = await this.fetchCampaignCatalog(accountId, token);
+      const listed = remote.filter((row) => row?.id && row?.name);
+      if (listed.length === 0) continue;
+
+      const { data: existing, error } = await client
+        .from('campaigns')
+        .select('id, facebook_campaign_id, workspace_id')
+        .eq('user_id', userId)
+        .in('facebook_campaign_id', listed.map((row) => String(row.id)));
+      if (error) throw new Error(error.message);
+      const byFb = new Map(
+        (existing ?? []).map((row: { id: string; facebook_campaign_id: string; workspace_id: string | null }) => [
+          row.facebook_campaign_id,
+          row,
+        ]),
+      );
+      const now = new Date().toISOString();
+      const rows = listed.map((campaign) => {
+        const prev = byFb.get(String(campaign.id));
+        const name = String(campaign.name);
+        return {
+          id: prev?.id ?? randomUUID(),
+          user_id: userId,
+          workspace_id: workspaceIdForCampaign(
+            name,
+            workspaces,
+            prev?.workspace_id || conn.workspace_id || fallbackWorkspaceId,
+          ),
+          facebook_connection_id: conn.id,
+          facebook_campaign_id: String(campaign.id),
+          name,
+          status: catalogStatus(campaign.status),
+          objective: campaign.objective ?? null,
+          daily_budget: budgetFromCents(campaign.daily_budget, rate),
+          lifetime_budget: budgetFromCents(campaign.lifetime_budget, rate),
+          synced_at: now,
+        };
+      });
+      for (let i = 0; i < rows.length; i += 200) {
+        const { error: upsertError } = await client
+          .from('campaigns')
+          .upsert(rows.slice(i, i + 200), { onConflict: 'id' });
+        if (upsertError) throw new Error(upsertError.message);
+      }
+      this.logger.log(`[ad-spend] ${fallbackWorkspaceId} ${accountId}: ${rows.length} campanha(s) com nome`);
+    }
   }
 
   private async refreshWindow(
@@ -296,6 +371,19 @@ export class AdSpendSyncService {
     return rate;
   }
 
+  private async fetchCampaignCatalog(accountId: string, token: string): Promise<any[]> {
+    const fields = 'id,name,status,objective,daily_budget,lifetime_budget';
+    let url: string | null =
+      `${FB_GRAPH}/${accountId}/campaigns?fields=${fields}&limit=200&access_token=${encodeURIComponent(token)}`;
+    const all: any[] = [];
+    for (let page = 0; url && page < 5; page++) {
+      const json = await this.getJson(url);
+      if (Array.isArray(json.data)) all.push(...json.data);
+      url = json.paging?.next || null;
+    }
+    return all;
+  }
+
   private async fetchAdDailyInsights(
     accountId: string,
     token: string,
@@ -332,6 +420,25 @@ export class AdSpendSyncService {
     }
     throw new Error(`Facebook API Error: ${lastMessage}`);
   }
+}
+
+function rateLimited(message: string): boolean {
+  return /rate limit|request limit|too many calls/i.test(message);
+}
+
+function catalogStatus(raw: unknown): 'active' | 'paused' | 'archived' {
+  const status = String(raw ?? '').toLowerCase();
+  if (status === 'active') return 'active';
+  if (status === 'archived' || status === 'deleted') return 'archived';
+  return 'paused';
+}
+
+/** Orçamento da Meta vem em centavos da moeda da conta. */
+function budgetFromCents(raw: unknown, rate: number): number | null {
+  if (raw == null || raw === '') return null;
+  const cents = typeof raw === 'number' ? raw : parseFloat(String(raw));
+  if (!Number.isFinite(cents) || cents <= 0) return null;
+  return convertToBRL(cents / 100, rate);
 }
 
 function extractConversions(actions: any[] | undefined): number {

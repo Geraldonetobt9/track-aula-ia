@@ -35,6 +35,19 @@ export function parseCampaignPrefixes(raw: string | null | undefined): string[] 
   return out;
 }
 
+/**
+ * Área da campanha pelo prefixo do nome (edv- → Espaço de Volta, csx- → Casa
+ * Sem Xixi). Sem prefixo que case, fica na área da conexão.
+ */
+export function workspaceIdForCampaign(
+  name: string | null | undefined,
+  workspaces: PrefixWorkspace[],
+  fallbackWorkspaceId: string,
+): string {
+  const match = workspaces.find((workspace) => campaignMatchesPrefix(name, workspace.prefixes));
+  return match?.id ?? fallbackWorkspaceId;
+}
+
 export function campaignMatchesPrefix(name: string | null | undefined, prefixes: string[]): boolean {
   if (!prefixes.length) return false;
   const normalized = (name ?? '').trim().toLowerCase();
