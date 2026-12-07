@@ -31,4 +31,6 @@ export class SaveCheckoutDto {
   @IsOptional()
   @IsBoolean()
   use_commission_value?: boolean;
+  @IsOptional()
+product_ids?: string | string[];
 }
