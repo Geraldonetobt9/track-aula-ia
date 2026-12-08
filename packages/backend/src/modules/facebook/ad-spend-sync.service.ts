@@ -8,6 +8,7 @@ import {
   getExchangeRate,
 } from '../../shared/helpers/currency';
 import { META_API_VERSION } from '../../shared/constants/meta-api';
+import { extractFunnel } from './ad-funnel';
 import { loadWorkspacePrefixes, workspaceIdForCampaign } from '../../shared/campaign-prefix';
 import {
   SPEND_FRESH_MS,
@@ -255,6 +256,8 @@ export class AdSpendSyncService {
           cpc: convertToBRL(parseFloat(insight.cpc || '0'), rate),
           cpm: convertToBRL(parseFloat(insight.cpm || '0'), rate),
           ctr: parseFloat(insight.ctr || '0') || 0,
+          // Funil: sem isto a reescrita do período gravava 0 em cliques no link, LPV e IC.
+          ...extractFunnel(insight.actions),
         });
       }
       fetched.push({ conn, records, names: connNames });
