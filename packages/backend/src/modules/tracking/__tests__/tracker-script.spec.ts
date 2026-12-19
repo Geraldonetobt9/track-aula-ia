@@ -582,6 +582,95 @@ describe('tracker.js', () => {
       page.w.sentinel('track', 'checkout_click');
       expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
     });
+
+    it('Hotmart: pay.hotmart.com dispara checkout_click e leva sck/xcod', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta?utm_source=FB&utm_campaign=Camp|111111&utm_medium=Conj|222222&utm_content=Ad|333333',
+        '<a id="buy" href="https://pay.hotmart.com/A108026077T?checkoutMode=10">Comprar</a>',
+        { xcodUtm: true, pixel: '123456789012345' },
+      );
+      await ready(page);
+      const buy = page.dom.window.document.getElementById('buy') as HTMLAnchorElement;
+      const decorated = new URL(buy.href);
+      expect(decorated.searchParams.get('sck')).toBe(`${refOf(page)}`);
+      expect(decorated.searchParams.get('xcod')).toBe('FB|Conj|222222|Camp|111111|Ad|333333|');
+      expect(decorated.searchParams.get('checkoutMode')).toBe('10');
+      buy.click();
+      const click = events(page).find((e) => e.type === 'checkout_click');
+      expect(click.props).toEqual({ href: 'https://pay.hotmart.com/A108026077T' });
+      const calls = page.w.fbq.queue.map((a: any) => Array.from(a));
+      expect(calls).toContainEqual(['trackSingle', '123456789012345', 'InitiateCheckout', {}, { eventID: click.event_id }]);
+    });
+
+    it('Hotmart: go.hotmart.com (hotlink) continua sendo checkout', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        '<a id="buy" href="https://go.hotmart.com/A108026077T">Comprar</a>',
+      );
+      await ready(page);
+      const buy = page.dom.window.document.getElementById('buy') as HTMLAnchorElement;
+      expect(new URL(buy.href).searchParams.get('sck')).toBe(`${refOf(page)}`);
+      buy.click();
+      expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
+    });
+
+    it('Hotmart: consumer.hotmart.com e help.hotmart.com nao sao checkout', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta?utm_source=facebook',
+        `<a id="support" href="https://consumer.hotmart.com/">Suporte da sua compra (Hotmart)</a>
+         <a id="help" href="https://help.hotmart.com/pt-BR">Ajuda</a>`,
+        { pixel: '123456789012345' },
+      );
+      await ready(page);
+      const doc = page.dom.window.document;
+      expect((doc.getElementById('support') as HTMLAnchorElement).href).toBe('https://consumer.hotmart.com/');
+      expect((doc.getElementById('help') as HTMLAnchorElement).href).toBe('https://help.hotmart.com/pt-BR');
+      (doc.getElementById('support') as HTMLElement).click();
+      (doc.getElementById('help') as HTMLElement).click();
+      expect(events(page).some((e) => e.type === 'checkout_click')).toBe(false);
+      const calls = (page.w.fbq.queue || []).map((a: any) => Array.from(a));
+      expect(calls.some((c: unknown[]) => c[2] === 'InitiateCheckout')).toBe(false);
+    });
+
+    it('Hotmart: clique no suporte antes do checkout nao bloqueia o InitiateCheckout real', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        `<a id="support" href="https://consumer.hotmart.com/">Suporte da sua compra (Hotmart)</a>
+         <a id="buy" href="https://pay.hotmart.com/A108026077T?checkoutMode=10">Comprar</a>`,
+        { pixel: '123456789012345' },
+      );
+      await ready(page);
+      const doc = page.dom.window.document;
+      (doc.getElementById('support') as HTMLElement).click();
+      expect(events(page).some((e) => e.type === 'checkout_click')).toBe(false);
+      (doc.getElementById('buy') as HTMLElement).click();
+      const clicks = events(page).filter((e) => e.type === 'checkout_click');
+      expect(clicks).toHaveLength(1);
+      expect(clicks[0].props).toEqual({ href: 'https://pay.hotmart.com/A108026077T' });
+      const calls = page.w.fbq.queue.map((a: any) => Array.from(a));
+      expect(calls).toContainEqual([
+        'trackSingle',
+        '123456789012345',
+        'InitiateCheckout',
+        {},
+        { eventID: clicks[0].event_id },
+      ]);
+    });
+
+    it('Kiwify: ajuda.kiwify.com.br nao conta; pay.kiwify.com.br continua checkout', async () => {
+      const page = loadPage(
+        'https://www.loja.com.br/oferta',
+        `<a id="help" href="https://ajuda.kiwify.com.br/pt-br/">Ajuda</a>
+         <a id="buy" href="https://pay.kiwify.com.br/abc">Comprar</a>`,
+      );
+      await ready(page);
+      const doc = page.dom.window.document;
+      expect((doc.getElementById('help') as HTMLAnchorElement).href).toBe('https://ajuda.kiwify.com.br/pt-br/');
+      (doc.getElementById('help') as HTMLElement).click();
+      expect(events(page).some((e) => e.type === 'checkout_click')).toBe(false);
+      (doc.getElementById('buy') as HTMLElement).click();
+      expect(events(page).some((e) => e.type === 'checkout_click')).toBe(true);
+    });
   });
 
   describe('Sessao, saida e eventos proprios', () => {
