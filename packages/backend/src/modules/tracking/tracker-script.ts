@@ -29,7 +29,8 @@
  *     página vai para o checkout: link, formulário, window.open, botão com a
  *     URL no onclick/data-href, redirecionamento por script (Navigation API,
  *     que também troca o destino pelo decorado) ou sentinel('checkout', url).
- *     Os dois com event_id, que o servidor usa na CAPI.
+ *     Os dois com event_id, que o servidor usa na CAPI. Na Hotmart só os
+ *     hosts de pagamento (pay/go/checkout/payment) contam.
  *   - Com PIXEL configurado, o próprio snippet carrega o pixel do Meta e
  *     dispara PageView e InitiateCheckout no navegador com o mesmo event_id
  *     da CAPI: o Meta deduplica pelo event_id. Sem PIXEL não há CAPI, e o
@@ -68,8 +69,11 @@ const SOURCE = `(function (w, d) {
 
   var YEAR = 31536000, SESSION = 1800, UTM_TTL = 604800, FB_TTL = 7776000;
   var PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ad_id'];
-  var CHECKOUT = /(hotmart|kiwify|kirvano|perfectpay|payt|cakto|hub\\.la|hubla|ticto|cartpanda|ggcheckout|lastlink|eduzz|mundpay|monetizze|greenn|clkdmg|digitalmanager|assiny|doppus|frendz|herospark|kavoo|pagtrust|wiapy|wiven|yampi|checkout)/i;
+  var CHECKOUT = /(kiwify|kirvano|perfectpay|payt|cakto|hub\\.la|hubla|ticto|cartpanda|ggcheckout|lastlink|eduzz|mundpay|monetizze|greenn|clkdmg|digitalmanager|assiny|doppus|frendz|herospark|kavoo|pagtrust|wiapy|wiven|yampi|checkout)/i;
   var CHECKOUT_SUB = /^(pay|payment|seguro|secure|checkout|compra|comprar|pagamento)\\./i;
+  var HOTMART_HOST = /(^|\\.)hotmart\\.com$|(^|\\.)hotmart\\.net\\.br$/i;
+  var HOTMART_PAY = /^(www\\.)?(pay|go|checkout|payment)\\.hotmart\\.com$|^(www\\.)?hotmart\\.net\\.br$/i;
+  var NOT_PAY = /^(consumer|help|ajuda|suporte|support|app|dashboard|admin|members|club|blog|login|docs|faq)\\./i;
   var URL_IN_TEXT = /https?:\\/\\/[^\\s'"<>()]+/g;
   var URL_ATTRS = ['onclick', 'data-href', 'data-url', 'data-link', 'formaction'];
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -421,9 +425,15 @@ const SOURCE = `(function (w, d) {
   }
 
   function isCheckout(a, marked) {
+    var host;
     if (!a || !a.href || String(a.protocol).indexOf('http') !== 0) return false;
     if (marked) return true;
-    return a.hostname !== location.hostname && (CHECKOUT.test(a.hostname) || CHECKOUT_SUB.test(a.hostname));
+    host = a.hostname;
+    if (!host || host === location.hostname) return false;
+    if (HOTMART_HOST.test(host)) return HOTMART_PAY.test(host);
+    if (CHECKOUT_SUB.test(host)) return true;
+    if (NOT_PAY.test(host)) return false;
+    return CHECKOUT.test(host);
   }
 
   function hasKey(href, k) {

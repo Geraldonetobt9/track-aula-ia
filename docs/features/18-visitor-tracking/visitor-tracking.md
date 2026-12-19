@@ -52,7 +52,7 @@ E uma camada complementar a atribuicao por UTM ([sale-attribution](../05-sales/s
 | RN-03 | UTMs persistem | Pagina sem UTM na URL | Usa as do cookie `_stl_utm` (7 dias). URL com UTM substitui o cookie inteiro |
 | RN-04 | Lote | pageview, custom | Acumula 2s e manda num envio so |
 | RN-05 | Saida imediata | `visibilitychange` → hidden, `pagehide`, `beforeunload` | `page_exit` com `duration_seconds`, na hora, junto com o que estiver no lote |
-| RN-06 | Clique no checkout | Link para Hotmart, Kiwify, Kirvano, PerfectPay, Payt, Cakto, Hubla, Ticto, CartPanda, GGCheckout, LastLink, Eduzz, Mundpay, Monetizze, Greenn, Guru, ou host com "checkout", ou `data-sentinel-checkout` | Evento `checkout_click` imediato |
+| RN-06 | Clique no checkout | Link de checkout: Hotmart só em `pay`/`go`/`checkout`/`payment.hotmart.com` (e o legado `hotmart.net.br`); demais plataformas pelo nome no host, hosts com prefixo de checkout (`pay.`, `checkout.`, …) ou com "checkout" no host; ou `data-sentinel-checkout`. Links de suporte/área do consumidor (`consumer.hotmart.com`, `help.hotmart.com`) não contam | Evento `checkout_click` imediato |
 | RN-07 | Decoracao do link | Link de checkout | Ganha `sck=stl_<sessao>` e as UTMs/fbclid da chegada, **so os parametros que o link ainda nao tem**. Um `sck` do proprio cliente nunca e trocado |
 | RN-08 | Do Not Track | DNT ligado | Nada: nem cookie, nem envio. `sentinel()` vira no-op |
 | RN-09 | Sem PII | Sempre | Nao coleta nome, e-mail, documento nem IP. Query string da URL e do referrer e descartada |
